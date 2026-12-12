@@ -147,6 +147,10 @@ int main() {
 
   std::string line;
   while (std::getline(std::cin, line)) {
+    // Tolerate CRLF input and a UTF-8 BOM (PowerShell pipes send both): the
+    // JSON parser takes neither as whitespace.
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+    if (line.rfind("\xEF\xBB\xBF", 0) == 0) line.erase(0, 3);
     if (line.empty()) continue;
 
     Json req;

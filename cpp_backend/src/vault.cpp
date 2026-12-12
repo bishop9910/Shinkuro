@@ -119,7 +119,7 @@ FILE* fopen_path(const std::filesystem::path& p, const char* mode) {
   std::wstring wm;
   for (const char* c = mode; *c; c++)
     wm.push_back(static_cast<wchar_t>(static_cast<unsigned char>(*c)));
-  return _wfopen(p.c_str(), wm.c_str());
+  return _wfopen(win_extended_path(p).c_str(), wm.c_str());
 #else
   return std::fopen(p.string().c_str(), mode);
 #endif
@@ -968,7 +968,16 @@ Json Vault::extract(const std::string& name) {
   if (!e) throw VaultError("NOT_FOUND", "文件不存在: " + name);
 
   std::string base = basename_utf8(name);
-  std::filesystem::path out_path = temp_dir_ / std::filesystem::u8path(base);
+  // Keep the temp file name short and derived from the sequence number: a long
+  // stored name plus the temp directory path can blow past MAX_PATH and make
+  // fopen fail. The extension is preserved so the shell can pick an app.
+  std::string ext;
+  size_t dot = base.find_last_of('.');
+  if (dot != std::string::npos && dot + 1 < base.size() && base.size() - dot <= 12) {
+    ext = base.substr(dot);
+  }
+  std::string temp_name = "v" + std::to_string(e->seq) + "-" + random_hex(4) + ext;
+  std::filesystem::path out_path = temp_dir_ / std::filesystem::u8path(temp_name);
   decrypt_to(*e, out_path);
 
   Json o = Json::Object();

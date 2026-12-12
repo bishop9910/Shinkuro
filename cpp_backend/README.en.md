@@ -126,7 +126,9 @@ Error codes: `NOT_OPEN` / `ALREADY_EXISTS` / `WRONG_PASSWORD` / `CORRUPT` / `MIS
 ## Security notes
 
 - Keys, `pair_token`, the file table and temporary plaintext are zeroed with `OPENSSL_cleanse` before being freed on lock (`lock`/`shutdown`) or destruction.
-- Double-clicking "open file" writes the decrypted temp file into a random subdirectory of the system temp directory; on lock/exit every file there is overwritten with zeros and deleted.
+- Double-clicking "open file" writes the decrypted temp file into a random subdirectory of the system temp directory; on lock/exit every file there is overwritten with zeros and deleted. The temp name is the entry sequence number plus a random suffix (extension preserved), not the original name — a long stored name plus the temp directory would otherwise exceed the Windows `MAX_PATH` (260) limit and fail with "cannot write file".
+- `extract_to` writes to the path the user picked: on Windows `fopen_path` switches absolute paths close to 260 characters to the `\\?\` extended form, so long destinations work too.
+- Request lines read from stdin tolerate a UTF-8 BOM and CRLF (PowerShell pipes add both).
 - The password string is zeroed immediately after `derive_keys` uses it.
 - While a vault is open the backend holds file handles for `.vault` / `.idx` that do not share delete access (Windows), preventing accidental deletion of a vault in use; they are released automatically on lock/exit.
 

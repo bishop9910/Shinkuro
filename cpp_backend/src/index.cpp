@@ -53,7 +53,7 @@ FILE* fopen_path(const std::filesystem::path& p, const char* mode) {
   std::wstring wm;
   for (const char* c = mode; *c; c++)
     wm.push_back(static_cast<wchar_t>(static_cast<unsigned char>(*c)));
-  return _wfopen(p.c_str(), wm.c_str());
+  return _wfopen(win_extended_path(p).c_str(), wm.c_str());
 #else
   return std::fopen(p.string().c_str(), mode);
 #endif

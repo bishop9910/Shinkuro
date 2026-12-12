@@ -72,4 +72,20 @@ inline std::string basename_utf8(const std::string& name) {
   return b;
 }
 
+#ifdef _WIN32
+// Win32 path APIs (including the CRT's _wfopen) stop at MAX_PATH (260) unless
+// the path is opened through the \\?\ extended form. Absolute paths close to
+// the limit are rewritten here so long source/destination names still work.
+inline std::wstring win_extended_path(const std::filesystem::path& p) {
+  std::wstring s = p.native();
+  for (auto& c : s) {
+    if (c == L'/') c = L'\\';
+  }
+  if (s.rfind(L"\\\\?\\", 0) == 0) return s;
+  if (s.size() < 240) return s;
+  if (s.rfind(L"\\\\", 0) == 0) return L"\\\\?\\UNC\\" + s.substr(2);
+  return L"\\\\?\\" + s;
+}
+#endif
+
 }  // namespace shinkuro
