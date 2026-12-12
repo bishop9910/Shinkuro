@@ -27,7 +27,7 @@ set "FLAGS=-static -std=c++17 -O2 -Wall -Wextra -Isrc"
 if /I "%~1"=="debug" set "FLAGS=-static -std=c++17 -O0 -g -Wall -Wextra -Isrc"
 
 echo Compiling vault_backend.exe ...
-g++ %FLAGS% %SRC% -o "%OUT%\vault_backend.exe" -lcrypto -lws2_32 -lcrypt32
+g++ %FLAGS% %SRC% -o "%OUT%\vault_backend.exe" -lcrypto -lws2_32 -lcrypt32 -ladvapi32
 
 if errorlevel 1 (
   echo.

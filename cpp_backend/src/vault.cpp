@@ -16,6 +16,8 @@
 #include <unistd.h>
 #endif
 
+#include "win_acl.hpp"
+
 namespace shinkuro {
 
 namespace {
@@ -294,10 +296,16 @@ std::filesystem::path Vault::make_temp_dir() {
       temp_error_ = root.u8string() + "（错误码 " + std::to_string(cec.value()) + "）";
       continue;
     }
+    // Let packaged apps (Photos, Media Player, ...) read what we decrypt here:
+    // they live in an AppContainer and need the APPLICATION PACKAGES ACEs.
+    win_allow_app_container_read(root);
     std::filesystem::path d = root / std::filesystem::u8path(random_hex(16));
     std::error_code dec;
     std::filesystem::create_directory(d, dec);
-    if (!dec) return d;
+    if (!dec) {
+      win_allow_app_container_read(d);
+      return d;
+    }
     temp_error_ = d.u8string() + "（错误码 " + std::to_string(dec.value()) + "）";
   }
   if (temp_error_.empty()) temp_error_ = "没有可用的临时目录";
