@@ -1,5 +1,7 @@
 # Shinkuro Vault Backend (C++17)
 
+[简体中文](README.md) | [English](README.en.md)
+
 独立进程实现的加密保险柜引擎。Electron 主进程通过 **换行分隔的 JSON-RPC**（stdin/stdout）
 与它通信，文件内容在 C++ 层完成 AES-256-GCM 加解密与压缩/扩容，前端不直接接触明文。
 

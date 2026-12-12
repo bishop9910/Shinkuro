@@ -1,5 +1,7 @@
 # Shinkuro 保险柜
 
+[简体中文](README.md) | [English](README.en.md)
+
 一个本地加密保险柜：文件以 **AES-256-GCM** 加密存储，界面负责交互，底层加解密、压缩与密钥管理全部由 **C++17** 完成，主打效率与安全。
 
 > 每个保险柜 = 一个 `.vault` 加密容器 + 一个 `.vault.idx` 加密索引，两者强绑定，缺一不可。
@@ -65,7 +67,8 @@
 
 ## 🧱 环境要求
 
-- **Node.js**（推荐 18+）
+- **Node.js**（推荐 22+，Electron 45 要求）
+- **pnpm**（包管理器）
 - **g++（MinGW-w64）** + **OpenSSL（libcrypto，需静态库）**
 
   ```sh
@@ -83,16 +86,16 @@ git clone https://github.com/bishop9910/Shinkuro.git
 cd Shinkuro
 
 # 2. 编译 C++ 加密后端（产出 cpp_backend/build/vault_backend.exe，静态编译无 DLL 依赖）
-npm run build:backend
+pnpm build:backend
 
 # 3. 安装依赖
-npm install
+pnpm install
 
 # 4. 开发运行
-npm run dev
+pnpm dev
 ```
 
-> `npm run build:backend` 可从任意目录调用，脚本内部会自动切换到自身目录。
+> `pnpm build:backend` 可从任意目录调用，脚本内部会自动切换到自身目录。
 
 ## 🖱️ 使用说明
 
@@ -107,10 +110,10 @@ npm run dev
 
 ```sh
 # 编译后端
-npm run build:backend
+pnpm build:backend
 
 # 类型检查 + 构建前端 + electron-builder 打包
-npm run build
+pnpm build
 ```
 
 产物位于 `release/<version>/`，例如 `Shinkuro-Windows-<version>-Setup.exe`。

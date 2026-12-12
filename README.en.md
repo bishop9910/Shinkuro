@@ -1,0 +1,132 @@
+# Shinkuro Vault
+
+A local encrypted vault: files are stored with **AES-256-GCM**, the UI handles interaction, and all encryption/decryption, compression and key management run in **C++17** for speed and safety.
+
+> One vault = one `.vault` encrypted container + one `.vault.idx` encrypted index. The two are tightly bound and neither is usable without the other.
+
+## ✨ Features
+
+- **Create / open a vault**: `.vault` (encrypted container) and `.vault.idx` (encrypted index) are generated as a pair and bound to each other.
+- **Browse files**: name, size and modification time at a glance.
+- **Double-click to open**: decrypts the file to the system temp directory and opens it with the default program.
+- **Extract files**: decrypt and export any file to a location you choose (Save As).
+- **Change password**: re-encrypts block by block; the old password stops working immediately, no re-import needed.
+- **Delete protection**: `.vault` / `.idx` are locked while the vault is open, so a vault in use cannot be deleted by accident.
+- **Grow / shrink**: adding files appends encrypted blocks and grows the container; deleting files rewrites the container and packs the remaining data so it really gets smaller.
+- **Wipe on close**: on lock, window close or exit, keys / index / temporary plaintext are wiped from memory and disk.
+- **Light / dark theme**: persisted to `config.json`.
+- **Chinese paths / file names**: full support for Chinese directories and Chinese file names.
+
+## 🧰 Tech stack
+
+| Layer | Technology |
+|-------|------------|
+| UI | Vue 3 + Element Plus + Tailwind CSS v4 |
+| Desktop shell | Electron + vite-plugin-electron |
+| Crypto engine | C++17 + OpenSSL (AES-256-GCM / PBKDF2-HMAC-SHA256 / HKDF) |
+
+## 📁 Project layout
+
+```
+├─┬ electron
+│ ├─┬ main                 Electron main process
+│ │ ├── index.ts           Entry (windows / IPC / lifecycle)
+│ │ ├── vault.ts           Vault backend process management and JSON-RPC client
+│ │ ├── config.ts          Config read/write
+│ │ ├── theme.ts           Light/dark theme
+│ │ └── ...                Other main-process scripts
+│ └─┬ preload
+│   └── index.ts           Preload script (exposes window.ipcRenderer)
+├─┬ src
+│ ├─┬ components
+│ │ ├── VaultHome.vue      Vault create / open page
+│ │ ├── VaultBrowser.vue   Vault file browser page
+│ │ └── SettingsDialog.vue Settings (theme)
+│ ├─┬ scripts
+│ │ ├── ipc/               IPC wrappers (vault / config ...)
+│ │ └── theme.ts           Renderer theme switching
+│ ├── App.vue              Root component
+│ └── main.ts              Renderer entry
+├─┬ cpp_backend            C++ crypto backend (see its README)
+│ ├─┬ src/
+│ │ ├── main.cpp           JSON-RPC entry (stdin/stdout)
+│ │ ├── vault.cpp / vault.hpp
+│ │ │                      Vault engine (crypto, compaction, password change, delete locks)
+│ │ ├── crypto.cpp / crypto.hpp
+│ │ │                      OpenSSL wrappers (AES-256-GCM / PBKDF2 / HKDF)
+│ │ ├── json.hpp           Self-contained JSON parser
+│ │ └── util.hpp           Utilities (hex / UTF-8 paths / constant-time compare)
+│ ├── build.bat            Build script (MinGW-w64)
+│ ├── build.sh             Build script (MSYS2 bash)
+│ └── README.md            Backend file format / RPC protocol docs
+├── electron-builder.json5 Packaging config
+└── package.json
+```
+
+## 🧱 Requirements
+
+- **Node.js 22+** (required by Electron 45) and **pnpm**
+- **g++ (MinGW-w64)** + **OpenSSL (libcrypto, static library)**
+
+  ```sh
+  # MSYS2
+  pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-openssl
+  ```
+
+  > OpenSSL is the only third-party library the backend uses; the JSON parser is self-contained (`cpp_backend/src/json.hpp`). See [cpp_backend/README.en.md](cpp_backend/README.en.md) for details.
+
+## 🚀 Quick start
+
+```sh
+# 1. Clone
+git clone https://github.com/bishop9910/Shinkuro.git
+cd Shinkuro
+
+# 2. Build the C++ crypto backend (produces cpp_backend/build/vault_backend.exe, statically linked with no DLL dependencies)
+pnpm build:backend
+
+# 3. Install dependencies
+pnpm install
+
+# 4. Run in development
+pnpm dev
+```
+
+> `pnpm build:backend` can be invoked from any directory; the script switches to its own directory automatically.
+
+## 🖱️ Usage
+
+1. **Create a vault**: click "Create Vault" on the home page → choose a location → set a password.
+2. **Open a vault**: click "Open Vault" on the home page → choose a `.vault` file → enter the password.
+3. **Add files**: after opening, click "Add Files" (multi-select is supported). The app automatically refuses to add the vault itself (`.vault` / `.vault.idx`).
+4. **Open / extract files**: double-click a file name to open it with the system program, or click "Extract" to save it elsewhere.
+5. **Change password**: click "Change Password", then enter the current and the new password.
+6. **Lock**: click "Lock" or simply close the window; sensitive data is wiped immediately.
+
+## 📦 Packaging
+
+```sh
+# Build the backend
+pnpm build:backend
+
+# Type-check + build the frontend + package with electron-builder
+pnpm build
+```
+
+Artifacts land in `release/<version>/`, e.g. `Shinkuro-Windows-<version>-Setup.exe`.
+
+> The backend is compiled with `-static`; `libstdc++` / `libgcc` / `winpthread` / `libcrypto` are all linked into the exe.
+
+## 🔐 Security design
+
+- **Content encryption**: AES-256-GCM authenticated encryption (tamper-proof), a random nonce per file block.
+- **Key derivation**: `PBKDF2-HMAC-SHA256(600000 iterations)` derives the master key, then `HKDF-SHA256` splits it into an index key and a content key.
+- **Strong binding**: `.vault` and `.vault.idx` verify each other through a random `pair_token`; replacing either file makes verification fail.
+- **Wipe on close**: on lock/exit, in-memory keys are zeroed with `OPENSSL_cleanse` and temporary plaintext files are overwritten and deleted.
+- **Delete protection**: while a vault is open, the backend holds file handles that do not share delete access, preventing deletion of a vault in use.
+
+The complete file format and RPC protocol are documented in [cpp_backend/README.en.md](cpp_backend/README.en.md).
+
+## 📄 License
+
+[MIT](LICENSE)
