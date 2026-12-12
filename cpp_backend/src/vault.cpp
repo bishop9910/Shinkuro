@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 
 #ifdef _WIN32
@@ -268,12 +269,39 @@ void Vault::lock() {
 }
 
 std::filesystem::path Vault::make_temp_dir() {
-  auto base = std::filesystem::temp_directory_path() / std::filesystem::u8path("shinkuro-vault");
+  std::vector<std::filesystem::path> roots;
+  if (const char* env = std::getenv("SHINKURO_TEMP_DIR"))
+    if (*env) roots.push_back(std::filesystem::u8path(env));
+
   std::error_code ec;
-  std::filesystem::create_directories(base, ec);
-  std::filesystem::path d = base / std::filesystem::u8path(random_hex(16));
-  std::filesystem::create_directory(d, ec);
-  return d;
+  auto sys_tmp = std::filesystem::temp_directory_path(ec);
+  if (!ec && !sys_tmp.empty())
+    roots.push_back(sys_tmp / std::filesystem::u8path("shinkuro-vault"));
+
+#ifdef _WIN32
+  if (const char* la = std::getenv("LOCALAPPDATA"))
+    if (*la) roots.push_back(std::filesystem::u8path(la) / "Shinkuro" / "vault-temp");
+#endif
+
+  if (!vault_path_.empty() && vault_path_.has_parent_path())
+    roots.push_back(vault_path_.parent_path() / std::filesystem::u8path(".shinkuro-temp"));
+
+  temp_error_.clear();
+  for (const auto& root : roots) {
+    std::error_code cec;
+    std::filesystem::create_directories(root, cec);
+    if (cec) {
+      temp_error_ = root.u8string() + "（错误码 " + std::to_string(cec.value()) + "）";
+      continue;
+    }
+    std::filesystem::path d = root / std::filesystem::u8path(random_hex(16));
+    std::error_code dec;
+    std::filesystem::create_directory(d, dec);
+    if (!dec) return d;
+    temp_error_ = d.u8string() + "（错误码 " + std::to_string(dec.value()) + "）";
+  }
+  if (temp_error_.empty()) temp_error_ = "没有可用的临时目录";
+  return {};
 }
 
 void Vault::wipe_temp_dir() {
@@ -942,7 +970,10 @@ void Vault::decrypt_to(const FileEntry& e, const std::filesystem::path& out_path
     data_len = read_u64(vf);
     if (data_len != e.size) throw VaultError("CORRUPT", "数据长度不一致");
     out = fopen_path(out_path, "wb");
-    if (!out) throw VaultError("IO_ERROR", "无法写入文件");
+    if (!out)
+      throw VaultError("IO_ERROR",
+                       "无法写入临时文件：" + out_path.u8string() +
+                           "（错误码 " + std::to_string(errno) + "）");
 
     Bytes aad = e.file_id;
     append_u64(aad, e.size);
@@ -967,6 +998,11 @@ Json Vault::extract(const std::string& name) {
   const FileEntry* e = find(name);
   if (!e) throw VaultError("NOT_FOUND", "文件不存在: " + name);
 
+  if (temp_dir_.empty()) {
+    temp_dir_ = make_temp_dir();
+    if (temp_dir_.empty())
+      throw VaultError("IO_ERROR", "无法创建临时目录：" + temp_error_ + "，请检查系统临时目录权限");
+  }
   std::string base = basename_utf8(name);
   // Keep the temp file name short and derived from the sequence number: a long
   // stored name plus the temp directory path can blow past MAX_PATH and make

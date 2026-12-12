@@ -67,6 +67,7 @@ private:
   std::vector<FreeRange> free_;  // sorted-by-offset, coalesced reusable holes
   Index index_;
   std::filesystem::path temp_dir_;
+  std::string temp_error_;  // why the last temp-dir attempt failed (shown to the UI)
   ProgressFn progress_;
 
 #ifdef _WIN32

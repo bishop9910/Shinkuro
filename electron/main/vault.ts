@@ -49,7 +49,14 @@ function ensureBackend(): ChildProcessWithoutNullStreams {
   if (!fs.existsSync(bin)) {
     throw new Error(`未找到保险柜后端程序：${bin}\n请先在 cpp_backend 目录运行 build.bat 编译。`)
   }
-  proc = spawn(bin, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+  proc = spawn(bin, [], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+    // Prefer a temp dir under the app's own data folder: some Windows setups
+    // deny child processes (AV / policy / sandboxed shells) the right to create
+    // directories under %TEMP%, which surfaced as "无法写入文件" on every open.
+    env: { ...process.env, SHINKURO_TEMP_DIR: path.join(app.getPath('userData'), 'vault-temp') },
+  })
   stdoutBuf = ''
   stderrBuf = ''
   proc.stdout.setEncoding('utf8')

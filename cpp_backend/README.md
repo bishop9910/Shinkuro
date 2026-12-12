@@ -145,8 +145,14 @@ chunk_key  = HKDF-SHA256(master_key, "SKchnkv1", pair_token, 32B)
 
 - 密钥、`pair_token`、文件表、临时明文在锁定（`lock`/`shutdown`）或析构时用
   `OPENSSL_cleanse` 清零后再释放。
-- 双击「打开文件」会把解密后的临时文件写到系统临时目录下的随机子目录，
-  锁定/退出时对该目录逐文件覆写归零并删除。临时文件名取自条目序号加随机后缀
+- 双击「打开文件」会把解密后的临时文件写到随机子目录，锁定/退出时对该目录逐文件
+  覆写归零并删除。临时目录按下述顺序尝试，全部失败时才报错：
+  1. `SHINKURO_TEMP_DIR`（Electron 主进程会设为 `<userData>\vault-temp`）；
+  2. `%TEMP%\shinkuro-vault\`；
+  3. `%LOCALAPPDATA%\Shinkuro\vault-temp\`；
+  4. 保险柜所在目录下的 `.shinkuro-temp\`。
+  这样即使系统临时目录因权限/杀软策略拒绝创建子目录，打开文件仍然可用；失败时
+  错误信息会带上具体路径与 Win32 错误码。临时文件名取自条目序号加随机后缀
   （保留扩展名），不沿用原文件名——否则超长文件名叠上临时目录会越过 Windows
   `MAX_PATH`（260）导致「无法写入文件」。
 - `extract_to` 写到用户选定路径：Windows 下 `fopen_path` 对接近 260 字符的绝对路径
