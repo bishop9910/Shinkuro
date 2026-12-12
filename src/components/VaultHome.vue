@@ -200,36 +200,6 @@ async function submit(): Promise<void> {
           <span class="faint">AES-256-GCM · PBKDF2 600k</span>
         </footer>
       </section>
-
-      <aside class="plate">
-        <header class="plate__head">
-          <span class="plate-label">型号铭牌</span>
-          <span class="plate__no mono">SK-001</span>
-        </header>
-        <dl class="plate__rows">
-          <div class="plate__row">
-            <dt>加密</dt>
-            <dd class="mono">AES-256-GCM</dd>
-          </div>
-          <div class="plate__row">
-            <dt>密钥派生</dt>
-            <dd class="mono">PBKDF2-SHA512 · 600k</dd>
-          </div>
-          <div class="plate__row">
-            <dt>密钥分离</dt>
-            <dd class="mono">HKDF-SHA256</dd>
-          </div>
-          <div class="plate__row">
-            <dt>索引</dt>
-            <dd class="mono">加密 B+ 树 · 双槽提交</dd>
-          </div>
-          <div class="plate__row">
-            <dt>配对</dt>
-            <dd class="mono">.vault + .vault.idx</dd>
-          </div>
-        </dl>
-        <footer class="plate__foot">防篡改 · 防截断 · 断电可恢复</footer>
-      </aside>
     </div>
 
     <GfDialog
@@ -304,17 +274,18 @@ async function submit(): Promise<void> {
 .home__inner {
   position: relative;
   height: 100%;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 292px;
-  gap: var(--space-7);
-  align-items: center;
-  padding: 40px 48px 32px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 40px 48px 36px;
 }
 
 .stage {
   display: flex;
   flex-direction: column;
-  gap: var(--space-6);
+  gap: var(--space-4);
   min-width: 0;
 }
 
@@ -358,13 +329,14 @@ async function submit(): Promise<void> {
 .dial-row {
   display: flex;
   align-items: center;
-  gap: clamp(24px, 4vw, 52px);
+  gap: clamp(28px, 5vw, 64px);
   min-width: 0;
+  margin: var(--space-6) 0;
 }
 
 .dial {
   flex: none;
-  width: clamp(196px, 22vw, 252px);
+  width: clamp(184px, 20vw, 224px);
   aspect-ratio: 1;
 }
 
@@ -408,16 +380,16 @@ async function submit(): Promise<void> {
 }
 
 .intro__title {
-  font-size: clamp(24px, 2.6vw, 32px);
-  line-height: 1.28;
+  font-size: clamp(26px, 2.8vw, 34px);
+  line-height: 1.3;
   letter-spacing: 0.01em;
 }
 
 .intro__lede {
   margin-top: var(--space-3);
-  max-width: 30ch;
+  max-width: 34ch;
   font-size: 13px;
-  line-height: 1.7;
+  line-height: 1.75;
   color: var(--ink-2);
 }
 
@@ -450,67 +422,6 @@ async function submit(): Promise<void> {
   height: 3px;
   border-radius: 50%;
   background: var(--line-strong);
-}
-
-/* ---------- nameplate ---------- */
-
-.plate {
-  align-self: center;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--r-2);
-  box-shadow: var(--shadow);
-}
-
-.plate__head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--line);
-}
-
-.plate__no {
-  font-size: 10.5px;
-  color: var(--ink-3);
-}
-
-.plate__rows {
-  padding: var(--space-1) var(--space-4);
-}
-
-.plate__row {
-  display: grid;
-  grid-template-columns: 68px minmax(0, 1fr);
-  gap: var(--space-2);
-  align-items: baseline;
-  padding: 9px 0;
-  border-bottom: 1px solid var(--hair);
-}
-
-.plate__row:last-child {
-  border-bottom: 0;
-}
-
-.plate__row dt {
-  font-family: var(--font-display);
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  color: var(--ink-3);
-}
-
-.plate__row dd {
-  font-size: 11.5px;
-  color: var(--ink-2);
-  overflow-wrap: anywhere;
-}
-
-.plate__foot {
-  padding: 10px var(--space-4) 12px;
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  color: var(--ink-3);
-  border-top: 1px solid var(--line);
 }
 
 /* ---------- dialog form ---------- */
