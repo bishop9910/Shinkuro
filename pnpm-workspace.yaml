@@ -1,0 +1,9 @@
+# pnpm settings (pnpm 12 reads allowBuilds from here, not from package.json)
+allowBuilds:
+  electron: true
+  electron-winstaller: true
+  esbuild: true
+
+# Security pins previously kept in package.json "overrides" (npm only)
+overrides:
+  tar: ^7.5.3

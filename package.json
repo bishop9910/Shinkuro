@@ -4,6 +4,7 @@
   "main": "dist-electron/main/index.js",
   "author": "bishop9910",
   "type": "module",
+  "packageManager": "pnpm@12.23.0",
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build && electron-builder",
@@ -13,8 +14,8 @@
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.1",
     "@vitejs/plugin-vue": "^5.0.4",
-    "electron": "^42.4.1",
-    "electron-builder": "^26.4.0",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "tailwindcss": "^4.3.1",
     "typescript": "^5.4.2",
     "vite": "^6.4.1",
@@ -26,13 +27,5 @@
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.2",
     "element-plus": "^2.13.1"
-  },
-  "overrides": {
-    "tar": "^7.5.3",
-    "@electron/rebuild": "3.2.13"
-  },
-  "allowScripts": {
-    "electron-winstaller@5.4.0": true,
-    "esbuild@0.25.12": true
   }
 }
