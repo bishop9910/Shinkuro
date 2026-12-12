@@ -4,17 +4,24 @@ import GfDialog from './ui/GfDialog.vue'
 import GfIcon from './ui/GfIcon.vue'
 import { EditConfig, GetConfigSafe } from '../scripts/ipc/config'
 import { GetAppName, GetVersion } from '../scripts/ipc/info'
+import type { Config } from '../../type'
 import { applyTheme } from '../scripts/theme'
 import { notify } from '../scripts/toast'
 
-const props = defineProps<{ modelValue: boolean }>()
-const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
+const props = defineProps<{ modelValue: boolean; config?: Config }>()
+const emit = defineEmits<{
+  'update:modelValue': [value: boolean]
+  config: [value: Config]
+}>()
 
 type Theme = 'light' | 'dark'
 
 const theme = ref<Theme>('light')
+const idle = ref(20)
 const version = ref('')
 const appName = ref('')
+
+const idleOptions = [5, 10, 15, 20, 30, 60]
 
 const open = computed({
   get: () => props.modelValue,
@@ -32,11 +39,20 @@ watch(
     if (!visible) return
     const config = await GetConfigSafe()
     theme.value = config?.theme === 'dark' ? 'dark' : 'light'
+    idle.value = typeof config?.idleLockMinutes === 'number' ? config.idleLockMinutes : 20
     version.value = await GetVersion()
     appName.value = await GetAppName()
   },
   { immediate: true },
 )
+
+function emitConfig(): void {
+  emit('config', {
+    ...(props.config ?? {}),
+    theme: theme.value,
+    idleLockMinutes: idle.value,
+  })
+}
 
 async function choose(value: Theme): Promise<void> {
   if (theme.value === value) return
@@ -48,12 +64,25 @@ async function choose(value: Theme): Promise<void> {
     theme.value = previous
     applyTheme(previous)
     notify('error', `设置没有保存：${result.error || '配置文件不可写'}`)
+    return
   }
+  emitConfig()
+}
+
+async function chooseIdle(): Promise<void> {
+  const previous = props.config?.idleLockMinutes ?? 20
+  const result = await EditConfig({ idleLockMinutes: idle.value })
+  if (!result.ok) {
+    idle.value = previous
+    notify('error', `设置没有保存：${result.error || '配置文件不可写'}`)
+    return
+  }
+  emitConfig()
 }
 </script>
 
 <template>
-  <GfDialog v-model="open" title="设置" subtitle="只影响这台机器上的显示与存储" width="460px">
+  <GfDialog v-model="open" title="设置" subtitle="只影响这台机器的外观与安全" width="460px">
     <section class="set">
       <div class="set__head">
         <h3 class="set__title">外观</h3>
@@ -83,6 +112,23 @@ async function choose(value: Theme): Promise<void> {
       </div>
     </section>
 
+    <section class="set set--sec">
+      <div class="set__head">
+        <h3 class="set__title">安全</h3>
+        <p class="set__hint">离开工位也不用记得手动锁</p>
+      </div>
+      <label class="field">
+        <span class="field__label">闲置自动锁定</span>
+        <select v-model.number="idle" class="input" @change="chooseIdle">
+          <option :value="0">不自动锁定</option>
+          <option v-for="minutes in idleOptions" :key="minutes" :value="minutes">
+            {{ minutes }} 分钟
+          </option>
+        </select>
+      </label>
+      <p class="set__note">超时后自动锁定并清除内存中的密钥，需要密码才能再次打开。</p>
+    </section>
+
     <section class="set set--about">
       <div class="set__head">
         <h3 class="set__title">关于</h3>
@@ -96,12 +142,7 @@ async function choose(value: Theme): Promise<void> {
           <dt>版本</dt>
           <dd class="mono">{{ version || '—' }}</dd>
         </div>
-        <div class="about__row">
-          <dt>存储</dt>
-          <dd>本地磁盘，加密后写入</dd>
-        </div>
       </dl>
-      <p class="set__foot">保险柜引擎用 C++ 独立进程运行，界面只负责显示与指令。</p>
     </section>
 
     <template #footer>
@@ -121,6 +162,35 @@ async function choose(value: Theme): Promise<void> {
   margin-top: var(--space-5);
   padding-top: var(--space-4);
   border-top: 1px solid var(--line);
+}
+
+.set--sec {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.field {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.field__label {
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.field .input {
+  width: 148px;
+}
+
+.set__note {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ink-3);
 }
 
 .set__head {

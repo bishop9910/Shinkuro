@@ -6,15 +6,18 @@ import GfToasts from './components/ui/GfToasts.vue'
 import { isOpen } from './scripts/ipc/vault'
 import { GetConfigSafe } from './scripts/ipc/config'
 import { applyTheme } from './scripts/theme'
+import type { Config } from '../type'
 
 const vaultOpen = ref(false)
 const vaultPath = ref('')
+const config = ref<Config>({ theme: 'light', idleLockMinutes: 20 })
 const ready = ref(false)
 
 onMounted(async () => {
   try {
-    const config = await GetConfigSafe()
-    applyTheme(config?.theme === 'dark' ? 'dark' : 'light')
+    const loaded = await GetConfigSafe()
+    if (loaded) config.value = loaded
+    applyTheme(loaded?.theme === 'dark' ? 'dark' : 'light')
   } catch {
     applyTheme('light')
   }
@@ -39,13 +42,25 @@ function onLocked(): void {
   vaultPath.value = ''
   vaultOpen.value = false
 }
+
+function onConfig(next: Config): void {
+  config.value = next
+  applyTheme(next.theme === 'dark' ? 'dark' : 'light')
+}
 </script>
 
 <template>
   <div class="app">
     <Transition name="view" mode="out-in">
-      <VaultHome v-if="!vaultOpen" key="home" @opened="onOpened" />
-      <VaultBrowser v-else key="vault" :path="vaultPath" @locked="onLocked" />
+      <VaultHome v-if="!vaultOpen" key="home" @opened="onOpened" @config="onConfig" />
+      <VaultBrowser
+        v-else
+        key="vault"
+        :path="vaultPath"
+        :config="config"
+        @locked="onLocked"
+        @config="onConfig"
+      />
     </Transition>
     <GfToasts />
   </div>

@@ -1,5 +1,7 @@
 export type Config = {
   theme: "light" | "dark";
+  /** Minutes of inactivity before the open vault locks itself. 0 disables it. */
+  idleLockMinutes?: number;
 }
 
 export type NotifyOption = {

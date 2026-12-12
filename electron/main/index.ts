@@ -10,6 +10,7 @@ import { getRealImageData } from './image'
 import { getConfig, writeConfig } from './config'
 import { checkTheme } from './theme'
 import { registerVaultIpc, lockVault, shutdownBackend } from './vault'
+import { registerAutoLock, registerAutoLockIpc, stopAutoLock } from './autolock'
 
 
 // const require = createRequire(import.meta.url)
@@ -105,6 +106,7 @@ async function createWindow() {
 }
 
 function quitApp() {
+  stopAutoLock();
   shutdownBackend();
   if (win) {
     win.destroy();
@@ -113,6 +115,8 @@ function quitApp() {
 }
 
 app.whenReady().then(()=>{
+  registerAutoLock(lockVault);
+  registerAutoLockIpc();
   registerVaultIpc();
   createWindow();
 })
@@ -187,11 +191,21 @@ ipcMain.handle('get-config', _ => {
   return getConfig()
 })
 
-ipcMain.handle('edit-config', (_e, data: Config) => {
-  if (!data || typeof data !== 'object' || !data.theme) {
+ipcMain.handle('edit-config', (_e, data: Partial<Config>) => {
+  if (!data || typeof data !== 'object') {
     return { ok: false, error: 'invalid configuration' }
   }
-  const result = writeConfig({ theme: data.theme })
+  const current = getConfig()
+  const theme = data.theme === 'dark' || data.theme === 'light' ? data.theme : current?.theme ?? 'light'
+  const rawIdle =
+    typeof data.idleLockMinutes === 'number' ? data.idleLockMinutes : current?.idleLockMinutes
+  const idleLockMinutes =
+    typeof rawIdle === 'number' ? Math.min(720, Math.max(0, Math.round(rawIdle))) : undefined
+
+  const result = writeConfig({
+    theme,
+    ...(idleLockMinutes !== undefined ? { idleLockMinutes } : {}),
+  })
   if (result.ok) {
     checkTheme()
   }

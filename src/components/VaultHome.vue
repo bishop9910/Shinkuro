@@ -5,8 +5,9 @@ import GfIcon from './ui/GfIcon.vue'
 import SettingsDialog from './SettingsDialog.vue'
 import { createVault, openVault, pickOpen, pickSave } from '../scripts/ipc/vault'
 import { GetVersion } from '../scripts/ipc/info'
+import type { Config } from '../../type'
 
-const emit = defineEmits<{ opened: [path: string] }>()
+const emit = defineEmits<{ opened: [path: string]; config: [value: Config] }>()
 
 type Mode = 'create' | 'open'
 
@@ -250,7 +251,7 @@ async function submit(): Promise<void> {
       </template>
     </GfDialog>
 
-    <SettingsDialog v-model="settingsOpen" />
+    <SettingsDialog v-model="settingsOpen" @config="emit('config', $event)" />
   </div>
 </template>
 

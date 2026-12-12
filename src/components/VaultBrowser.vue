@@ -4,20 +4,25 @@ import GfDialog from './ui/GfDialog.vue'
 import GfIcon from './ui/GfIcon.vue'
 import SettingsDialog from './SettingsDialog.vue'
 import { notify } from '../scripts/toast'
-import {
-  addFiles,
+import {  addFiles,
+  addPaths,
   changePassword,
   compactVault,
   deleteFile,
+  deleteMany,
+  extractMany,
   extractTo,
   listFiles,
   lockVault,
   openFile,
 } from '../scripts/ipc/vault'
-import type { VaultEntry } from '../../type'
+import type { Config, VaultEntry } from '../../type'
 
-const props = defineProps<{ path: string }>()
-const emit = defineEmits<{ locked: [] }>()
+const props = defineProps<{ path: string; config: Config }>()
+const emit = defineEmits<{
+  locked: []
+  config: [value: Config]
+}>()
 
 interface Progress {
   phase: string
@@ -31,8 +36,12 @@ const freeBytes = ref(0)
 const physicalBytes = ref(0)
 const progress = ref<Progress | null>(null)
 const settingsOpen = ref(false)
-const deleteTarget = ref<string | null>(null)
-const deleting = ref(false)
+const selected = ref<Set<string>>(new Set())
+const dragging = ref(false)
+const confirm = ref<{ names: string[]; busy: boolean } | null>(null)
+const idleMinutes = computed(() => props.config?.idleLockMinutes ?? 20)
+let dragDepth = 0
+let lastPing = 0
 
 const passwordOpen = ref(false)
 const pwdForm = reactive({ old: '', fresh: '', confirm: '' })
@@ -68,12 +77,15 @@ const progressPercent = computed(() => {
   return Math.min(100, Math.round((p.done / p.total) * 100))
 })
 
-const deleteDialogOpen = computed({
-  get: () => deleteTarget.value !== null,
+const confirmOpen = computed({
+  get: () => confirm.value !== null,
   set: (open: boolean) => {
-    if (!open) deleteTarget.value = null
+    if (!open && confirm.value && !confirm.value.busy) confirm.value = null
   },
 })
+
+const allSelected = computed(() => files.value.length > 0 && selected.value.size === files.value.length)
+const someSelected = computed(() => selected.value.size > 0 && !allSelected.value)
 
 function formatSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return '—'
@@ -97,6 +109,8 @@ async function load(): Promise<void> {
     files.value = list.files
     freeBytes.value = list.free_bytes ?? 0
     physicalBytes.value = list.physical_size ?? 0
+    const names = new Set(list.files.map((f) => f.name))
+    selected.value = new Set([...selected.value].filter((name) => names.has(name)))
   } catch (err) {
     notify('error', err instanceof Error ? err.message : String(err))
   }
@@ -109,12 +123,92 @@ function onVaultProgress(p: Progress): void {
 async function onAdd(): Promise<void> {
   try {
     const r = await addFiles()
-    if (r.errors.length > 0) notify('warning', r.errors.join('；'))
-    if (r.added.length > 0) notify('success', `已存入 ${r.added.length} 个文件`)
-    await load()
+    await reportAdded(r)
   } catch (err) {
     notify('error', err instanceof Error ? err.message : String(err))
   }
+}
+
+async function reportAdded(r: { added: VaultEntry[]; errors: string[] }): Promise<void> {
+  if (r.errors.length > 0) notify('warning', r.errors.join('；'))
+  if (r.added.length > 0) notify('success', `已存入 ${r.added.length} 个文件`)
+  await load()
+}
+
+async function importPaths(paths: string[]): Promise<void> {
+  if (paths.length === 0) return
+  try {
+    const r = await addPaths(paths)
+    await reportAdded(r)
+  } catch (err) {
+    notify('error', err instanceof Error ? err.message : String(err))
+  }
+}
+
+function toggleSelected(name: string): void {
+  const next = new Set(selected.value)
+  if (next.has(name)) next.delete(name)
+  else next.add(name)
+  selected.value = next
+}
+
+function toggleSelectAll(): void {
+  selected.value = allSelected.value ? new Set() : new Set(files.value.map((f) => f.name))
+}
+
+function clearSelection(): void {
+  selected.value = new Set()
+}
+
+function onDragEnter(event: DragEvent): void {
+  if (!event.dataTransfer?.types.includes('Files')) return
+  event.preventDefault()
+  dragDepth += 1
+  dragging.value = true
+}
+
+function onDragOver(event: DragEvent): void {
+  if (!event.dataTransfer?.types.includes('Files')) return
+  event.preventDefault()
+  event.dataTransfer.dropEffect = 'copy'
+}
+
+function onDragLeave(): void {
+  dragDepth = Math.max(0, dragDepth - 1)
+  if (dragDepth === 0) dragging.value = false
+}
+
+async function onDrop(event: DragEvent): Promise<void> {
+  event.preventDefault()
+  dragDepth = 0
+  dragging.value = false
+  const dropped = Array.from(event.dataTransfer?.files ?? [])
+  const paths = dropped
+    .map((file) => window.ipcRenderer.pathForFile(file))
+    .filter((value): value is string => Boolean(value))
+  if (paths.length === 0) {
+    notify('warning', '没有读到文件路径，请改用「添加文件」')
+    return
+  }
+  await importPaths(paths)
+}
+
+async function onExtractSelected(): Promise<void> {
+  const names = [...selected.value]
+  if (names.length === 0) return
+  try {
+    const r = await extractMany(names)
+    if (r.canceled) return
+    if (r.errors.length > 0) notify('warning', r.errors.join('；'))
+    if (r.extracted.length > 0) notify('success', `已提取 ${r.extracted.length} 个文件到 ${r.dir}`)
+  } catch (err) {
+    notify('error', err instanceof Error ? err.message : String(err))
+  }
+}
+
+function askDeleteSelected(): void {
+  if (selected.value.size === 0) return
+  confirm.value = { names: [...selected.value], busy: false }
 }
 
 async function onOpen(name: string): Promise<void> {
@@ -138,18 +232,23 @@ async function onExtract(name: string): Promise<void> {
 }
 
 async function confirmDelete(): Promise<void> {
-  const name = deleteTarget.value
-  if (!name) return
-  deleting.value = true
+  const target = confirm.value
+  if (!target) return
+  confirm.value = { ...target, busy: true }
   try {
-    await deleteFile(name)
-    deleteTarget.value = null
-    notify('success', `已删除 ${name}`)
+    if (target.names.length === 1) {
+      await deleteFile(target.names[0])
+    } else {
+      const r = await deleteMany(target.names)
+      if (r.errors.length > 0) notify('warning', r.errors.join('；'))
+    }
+    notify('success', `已删除 ${target.names.length} 个文件`)
+    confirm.value = null
+    selected.value = new Set()
     await load()
   } catch (err) {
     notify('error', err instanceof Error ? err.message : String(err))
-  } finally {
-    deleting.value = false
+    confirm.value = null
   }
 }
 
@@ -207,18 +306,46 @@ async function onLock(): Promise<void> {
 
 const onProgressEvent = (_event: unknown, payload: Progress): void => onVaultProgress(payload)
 
+function pingActivity(): void {
+  const now = Date.now()
+  if (now - lastPing < 4000) return
+  lastPing = now
+  window.ipcRenderer.send('vault:activity')
+}
+
+const onAutoLocked = (): void => {
+  files.value = []
+  selected.value = new Set()
+  notify('warning', `闲置 ${idleMinutes.value} 分钟，保险柜已自动锁定`, 6000)
+  emit('locked')
+}
+
 onMounted(() => {
   window.ipcRenderer.on('vault:progress', onProgressEvent)
+  window.ipcRenderer.on('vault:auto-locked', onAutoLocked)
+  window.addEventListener('pointerdown', pingActivity, { passive: true })
+  window.addEventListener('keydown', pingActivity)
+  window.addEventListener('wheel', pingActivity, { passive: true })
   void load()
 })
 
 onBeforeUnmount(() => {
   window.ipcRenderer.off('vault:progress', onProgressEvent)
+  window.ipcRenderer.off('vault:auto-locked', onAutoLocked)
+  window.removeEventListener('pointerdown', pingActivity)
+  window.removeEventListener('keydown', pingActivity)
+  window.removeEventListener('wheel', pingActivity)
 })
 </script>
 
 <template>
-  <div class="vault">
+  <div
+    class="vault"
+    @dragenter="onDragEnter"
+    @dragover="onDragOver"
+    @dragleave="onDragLeave"
+    @drop.prevent="onDrop"
+  >
     <header class="bar">
       <div class="bar__id">
         <span class="bar__seal" aria-hidden="true">
@@ -303,10 +430,34 @@ onBeforeUnmount(() => {
 
       <main class="ledger">
         <div class="ledger__head" aria-hidden="true">
+          <span class="col-check">
+            <input
+              type="checkbox"
+              class="tick"
+              :checked="allSelected"
+              :indeterminate.prop="someSelected"
+              @change="toggleSelectAll"
+            />
+          </span>
           <span>文件</span>
           <span>大小</span>
           <span>修改时间</span>
           <span class="ta-r">操作</span>
+        </div>
+
+        <div v-if="selected.size > 0" class="bulkbar">
+          <span class="bulkbar__count">已选 {{ selected.size }} 项</span>
+          <button type="button" class="link" @click="onExtractSelected">提取所选</button>
+          <button type="button" class="link link--danger" @click="askDeleteSelected">删除所选</button>
+          <button type="button" class="link bulkbar__clear" @click="clearSelection">取消选择</button>
+        </div>
+
+        <div v-if="dragging" class="dropzone" aria-hidden="true">
+          <div class="dropzone__card">
+            <span class="dropzone__badge"><GfIcon name="plus" :size="18" /></span>
+            <strong>松手，存进保险柜</strong>
+            <span class="faint">文件会在这里加密后写入磁盘</span>
+          </div>
         </div>
 
         <div v-if="files.length === 0" class="empty">
@@ -345,6 +496,16 @@ onBeforeUnmount(() => {
 
         <ul v-else class="rows">
           <li v-for="file in files" :key="file.name" class="row" @dblclick="onOpen(file.name)">
+            <span class="col-check">
+              <input
+                type="checkbox"
+                class="tick"
+                :checked="selected.has(file.name)"
+                :aria-label="`选择 ${file.name}`"
+                @change="toggleSelected(file.name)"
+                @click.stop
+              />
+            </span>
             <div class="row__name">
               <svg class="row__file" viewBox="0 0 24 24" aria-hidden="true">
                 <path
@@ -365,7 +526,7 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="link link--danger"
-                @click="(deleteTarget = file.name)"
+                @click="confirm = { names: [file.name], busy: false }"
               >
                 删除
               </button>
@@ -375,24 +536,36 @@ onBeforeUnmount(() => {
 
         <footer class="ledger__foot">
           <span class="faint">共 {{ files.length }} 个文件</span>
-          <span class="faint">双击文件名可直接打开</span>
+          <span class="faint">拖入文件即可存入 · 双击文件名可直接打开</span>
         </footer>
       </main>
     </div>
 
     <GfDialog
-      v-model="deleteDialogOpen"
-      title="删除文件"
+      v-model="confirmOpen"
+      :title="confirm && confirm.names.length > 1 ? '删除所选文件' : '删除文件'"
       subtitle="删除后无法恢复，空间在整理后回收"
-      width="400px"
+      width="420px"
     >
       <p class="confirm-text">
-        确定删除 <strong>{{ deleteTarget }}</strong> 吗？
+        <template v-if="confirm && confirm.names.length > 1">
+          确定删除选中的 <strong>{{ confirm.names.length }}</strong> 个文件吗？
+        </template>
+        <template v-else-if="confirm">
+          确定删除 <strong>{{ confirm.names[0] }}</strong> 吗？
+        </template>
       </p>
       <template #footer>
-        <button type="button" class="btn btn--ghost" @click="deleteTarget = null">取消</button>
-        <button type="button" class="btn btn--danger" :disabled="deleting" @click="confirmDelete">
-          {{ deleting ? '删除中…' : '删除' }}
+        <button type="button" class="btn btn--ghost" :disabled="confirm?.busy" @click="confirm = null">
+          取消
+        </button>
+        <button
+          type="button"
+          class="btn btn--danger"
+          :disabled="confirm?.busy"
+          @click="confirmDelete"
+        >
+          {{ confirm?.busy ? '删除中…' : '删除' }}
         </button>
       </template>
     </GfDialog>
@@ -427,12 +600,13 @@ onBeforeUnmount(() => {
       </template>
     </GfDialog>
 
-    <SettingsDialog v-model="settingsOpen" />
+    <SettingsDialog v-model="settingsOpen" :config="config" @config="emit('config', $event)" />
   </div>
 </template>
 
 <style scoped>
 .vault {
+  position: relative;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -649,7 +823,7 @@ onBeforeUnmount(() => {
 
 .ledger__head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 92px 136px 186px;
+  grid-template-columns: 26px minmax(0, 1fr) 92px 136px 186px;
   gap: var(--space-3);
   padding: 10px 20px;
   font-family: var(--font-display);
@@ -672,7 +846,7 @@ onBeforeUnmount(() => {
 
 .row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 92px 136px 186px;
+  grid-template-columns: 26px minmax(0, 1fr) 92px 136px 186px;
   gap: var(--space-3);
   align-items: center;
   padding: 9px 20px;
@@ -815,5 +989,81 @@ onBeforeUnmount(() => {
 .confirm-text strong {
   color: var(--ink);
   font-weight: 600;
+}
+
+/* ---------- selection & drop ---------- */
+
+.col-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tick {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--brass);
+  cursor: pointer;
+}
+
+.bulkbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 6px 20px;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--brass) 7%, var(--panel));
+}
+
+.bulkbar__count {
+  font-family: var(--font-display);
+  letter-spacing: 0.06em;
+  color: var(--ink);
+}
+
+.bulkbar__clear {
+  margin-left: auto;
+}
+
+.dropzone {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--room) 72%, transparent);
+  backdrop-filter: blur(1.5px);
+  z-index: 20;
+  pointer-events: none;
+}
+
+.dropzone__card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 26px 40px;
+  border: 1px dashed var(--brass);
+  border-radius: var(--r-2);
+  background: var(--panel);
+  box-shadow: 0 18px 40px -24px rgba(0, 0, 0, 0.6);
+}
+
+.dropzone__badge {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin-bottom: 4px;
+  color: var(--brass);
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+}
+
+.dropzone__card strong {
+  font-size: 14px;
+  letter-spacing: 0.02em;
 }
 </style>

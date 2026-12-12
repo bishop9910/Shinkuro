@@ -3,6 +3,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import path from 'node:path'
 import fs from 'node:fs'
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { vaultClosed, vaultOpened } from './autolock'
 
 export type VaultEntry = { name: string; size: number; mtime: number }
 export type VaultList = { path: string; count: number; files: VaultEntry[] }
@@ -172,7 +173,9 @@ export function registerVaultIpc() {
 
   ipcMain.handle('vault:create', async (_e, arg: { path: string; password: string }) => {
     try {
-      return ok(await request('create', arg))
+      const result = await request('create', arg)
+      vaultOpened()
+      return ok(result)
     } catch (e) {
       return fail(e)
     }
@@ -180,7 +183,9 @@ export function registerVaultIpc() {
 
   ipcMain.handle('vault:open', async (_e, arg: { path: string; password: string }) => {
     try {
-      return ok(await request('open', arg))
+      const result = await request('open', arg)
+      vaultOpened()
+      return ok(result)
     } catch (e) {
       return fail(e)
     }
@@ -188,7 +193,8 @@ export function registerVaultIpc() {
 
   ipcMain.handle('vault:lock', async () => {
     try {
-      return ok(await request('lock'))
+      await lockVault()
+      return ok({ open: false })
     } catch (e) {
       return fail(e)
     }
@@ -208,16 +214,48 @@ export function registerVaultIpc() {
       properties: ['openFile', 'multiSelections'],
     })
     if (r.canceled || !r.filePaths.length) return ok({ added: [] as VaultEntry[], errors: [] as string[] })
-    const added: VaultEntry[] = []
+    return ok(await addFromPaths(r.filePaths))
+  })
+
+  // Files dropped onto the window arrive as paths (webUtils.getPathForFile).
+  ipcMain.handle('vault:addPaths', async (_e, paths: unknown) => {
+    return ok(await addFromPaths(stringList(paths)))
+  })
+
+  // Extract many entries into one directory chosen once by the user.
+  ipcMain.handle('vault:extractMany', async (_e, names: unknown) => {
+    const list = stringList(names)
+    const r = await dialog.showOpenDialog({
+      title: '提取所选文件到',
+      properties: ['openDirectory', 'createDirectory'],
+    })
+    if (r.canceled || !r.filePaths.length) return ok({ canceled: true, dir: '', extracted: [], errors: [] })
+    const dir = r.filePaths[0]
+    const extracted: string[] = []
     const errors: string[] = []
-    for (const src of r.filePaths) {
+    for (const name of list) {
       try {
-        added.push(await request<VaultEntry>('add', { src }))
+        await request('extract_to', { name, dest: path.join(dir, name) })
+        extracted.push(name)
       } catch (e) {
-        errors.push(`${path.basename(src)}：${e instanceof Error ? e.message : String(e)}`)
+        errors.push(`${name}：${e instanceof Error ? e.message : String(e)}`)
       }
     }
-    return ok({ added, errors })
+    return ok({ canceled: false, dir, extracted, errors })
+  })
+
+  ipcMain.handle('vault:deleteMany', async (_e, names: unknown) => {
+    const deleted: string[] = []
+    const errors: string[] = []
+    for (const name of stringList(names)) {
+      try {
+        await request('delete', { name })
+        deleted.push(name)
+      } catch (e) {
+        errors.push(`${name}：${e instanceof Error ? e.message : String(e)}`)
+      }
+    }
+    return ok({ deleted, errors })
   })
 
   ipcMain.handle('vault:openFile', async (_e, name: string) => {
@@ -289,6 +327,24 @@ export async function lockVault() {
       /* best effort */
     }
   }
+  vaultClosed()
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
+}
+
+async function addFromPaths(paths: string[]): Promise<{ added: VaultEntry[]; errors: string[] }> {
+  const added: VaultEntry[] = []
+  const errors: string[] = []
+  for (const src of paths) {
+    try {
+      added.push(await request<VaultEntry>('add', { src }))
+    } catch (e) {
+      errors.push(`${path.basename(src)}：${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+  return { added, errors }
 }
 
 // Final teardown on quit: ask the backend to lock/wipe, then kill it.

@@ -1,4 +1,4 @@
-import { ipcRenderer, contextBridge } from 'electron'
+import { ipcRenderer, contextBridge, webUtils } from 'electron'
 
 // --------- Expose some API to the Renderer process ---------
 contextBridge.exposeInMainWorld('ipcRenderer', {
@@ -17,5 +17,9 @@ contextBridge.exposeInMainWorld('ipcRenderer', {
   invoke(...args: Parameters<typeof ipcRenderer.invoke>) {
     const [channel, ...omit] = args
     return ipcRenderer.invoke(channel, ...omit)
+  },
+  // Electron 32+ removed File.path; dragged files must be resolved here.
+  pathForFile(file: unknown): string {
+    return webUtils.getPathForFile(file as Parameters<typeof webUtils.getPathForFile>[0])
   },
 })

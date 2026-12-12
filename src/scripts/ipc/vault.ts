@@ -52,6 +52,23 @@ export function addFiles(): Promise<AddFilesResult> {
   return call('vault:addFile')
 }
 
+export function addPaths(paths: string[]): Promise<AddFilesResult> {
+  return call('vault:addPaths', paths)
+}
+
+export function extractMany(names: string[]): Promise<{
+  canceled: boolean
+  dir: string
+  extracted: string[]
+  errors: string[]
+}> {
+  return call('vault:extractMany', names)
+}
+
+export function deleteMany(names: string[]): Promise<{ deleted: string[]; errors: string[] }> {
+  return call('vault:deleteMany', names)
+}
+
 export function openFile(name: string): Promise<OpenFileResult> {
   return call('vault:openFile', name)
 }

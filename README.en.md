@@ -8,13 +8,16 @@ A local encrypted vault: files are stored with **AES-256-GCM**, the UI handles i
 
 - **Create / open a vault**: `.vault` (encrypted container) and `.vault.idx` (encrypted index) are generated as a pair and bound to each other.
 - **Browse files**: name, size and modification time at a glance.
+- **Drag & drop**: drop files onto the window to encrypt and store them, several at a time.
+- **Batch actions**: select multiple files, then extract them into one directory or delete them together.
+- **Idle auto-lock**: choose the idle timeout in settings (20 minutes by default, can be turned off); when it fires the keys are wiped and the password is required again.
 - **Double-click to open**: decrypts the file to the system temp directory and opens it with the default program.
 - **Extract files**: decrypt and export any file to a location you choose (Save As).
 - **Change password**: re-encrypts block by block; the old password stops working immediately, no re-import needed.
 - **Delete protection**: `.vault` / `.idx` are locked while the vault is open, so a vault in use cannot be deleted by accident.
 - **Grow / shrink**: adding files appends encrypted blocks and grows the container; deleting files rewrites the container and packs the remaining data so it really gets smaller.
 - **Wipe on close**: on lock, window close or exit, keys / index / temporary plaintext are wiped from memory and disk.
-- **Light / dark theme**: persisted to `config.json`.
+- **Light / dark theme**: persisted to `config.json` in the user-data directory.
 - **Chinese paths / file names**: full support for Chinese directories and Chinese file names.
 
 ## 🧰 Tech stack

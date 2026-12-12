@@ -4,7 +4,19 @@ import { type Config } from '../../type'
 
 const OriginConfig: Config = {
   theme: "light",
+  idleLockMinutes: 20,
 };
+
+/** Idle-lock default, in minutes; the settings dialog persists idleLockMinutes to config.json. */
+export const DEFAULT_IDLE_LOCK_MINUTES = 20;
+
+export function getIdleLockMinutes(): number{
+  const raw = getConfig()?.idleLockMinutes;
+  if(typeof raw !== "number" || !Number.isFinite(raw)){
+    return DEFAULT_IDLE_LOCK_MINUTES;
+  }
+  return Math.min(720, Math.max(0, Math.round(raw)));
+}
 
 function ConfigDistPath(): string{
   return RootDistPath();
@@ -52,8 +64,7 @@ export function writeConfig(data: Config): ConfigWriteResult{
 }
 
 function ConfigInit(): void{
-  const result = writeConfig(OriginConfig);
-  if(!result.ok){
+  const result = writeConfig(OriginConfig);  if(!result.ok){
     console.error("[config] cannot write default config:", result.error);
   }
 }
