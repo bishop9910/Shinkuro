@@ -5,6 +5,7 @@ import GfIcon from './ui/GfIcon.vue'
 import { EditConfig, GetConfigSafe } from '../scripts/ipc/config'
 import { GetAppName, GetVersion } from '../scripts/ipc/info'
 import { applyTheme } from '../scripts/theme'
+import { notify } from '../scripts/toast'
 
 const props = defineProps<{ modelValue: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
@@ -39,9 +40,15 @@ watch(
 
 async function choose(value: Theme): Promise<void> {
   if (theme.value === value) return
+  const previous = theme.value
   theme.value = value
   applyTheme(value)
-  await EditConfig({ theme: value })
+  const result = await EditConfig({ theme: value })
+  if (!result.ok) {
+    theme.value = previous
+    applyTheme(previous)
+    notify('error', `设置没有保存：${result.error || '配置文件不可写'}`)
+  }
 }
 </script>
 

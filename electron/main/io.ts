@@ -1,8 +1,25 @@
 import { app } from "electron";
 import fs from "node:fs";
 import os from 'node:os';
+import path from "node:path";
 
-export const RootDistPath: string = os.homedir() + "\\" + app.getName();
+/**
+ * Where the app keeps its own state (config.json).
+ *
+ * This must be Electron's per-user data directory. Older builds used
+ * `<home>/<appName>`, which is not writable for every account and produced
+ * `EPERM` when the user changed a setting. Resolve it lazily: `userData` is
+ * redirected in development (see electron/main/index.ts), so a module-level
+ * constant would capture the wrong directory.
+ */
+export function RootDistPath(): string {
+  return app.getPath("userData")
+}
+
+/** Directory used by builds before the move to `userData`; only read for migration. */
+export function LegacyRootDistPath(): string {
+  return path.join(os.homedir(), app.getName())
+}
 
 export function Exist(path: string): boolean{
   return fs.existsSync(path)
@@ -17,5 +34,5 @@ export function WriteJSON(path: string, object: object): void{
 }
 
 export function Mkdir(path: string): void{
-  fs.mkdirSync(path);
+  fs.mkdirSync(path, { recursive: true });
 }

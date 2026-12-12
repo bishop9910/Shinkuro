@@ -4,8 +4,8 @@ function getConfig(){
   return window.ipcRenderer.invoke("get-config");
 }
 
-export function EditConfig(formData: Config): void{
-  window.ipcRenderer.send("edit-config", formData);
+export async function EditConfig(formData: Config): Promise<{ ok: boolean; error?: string }>{
+  return window.ipcRenderer.invoke("edit-config", formData);
 }
 
 export async function GetConfig(): Promise<Config> {

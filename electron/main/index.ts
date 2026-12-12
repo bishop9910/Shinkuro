@@ -187,11 +187,15 @@ ipcMain.handle('get-config', _ => {
   return getConfig()
 })
 
-ipcMain.on('edit-config', (_e, data: Config) => {
-  if (data && typeof data === 'object' && data.theme) {
-    writeConfig(data);
-    checkTheme();
+ipcMain.handle('edit-config', (_e, data: Config) => {
+  if (!data || typeof data !== 'object' || !data.theme) {
+    return { ok: false, error: 'invalid configuration' }
   }
+  const result = writeConfig({ theme: data.theme })
+  if (result.ok) {
+    checkTheme()
+  }
+  return result
 })
 
 ipcMain.on("quit", _ => {
