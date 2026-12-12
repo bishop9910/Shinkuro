@@ -34,6 +34,9 @@ cpp_backend/tests/test_*/
 .graphflow/
 graphflow-out/
 
+# Local scratch: screenshot harness and build artifacts from UI verification
+.tmp/
+
 # Editor directories and files
 .vscode/.debug.env
 .idea

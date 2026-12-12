@@ -1,19 +1,24 @@
 import { createApp } from 'vue'
 import App from './App.vue'
-import ElementPlus from 'element-plus'
-import { Init } from "./scripts/ipc"
-import { GetConfig } from "./scripts/ipc/config"
-// If you want use Node.js, the`nodeIntegration` needs to be enabled in the Main process.
-// import './demos/node'
-import 'element-plus/dist/index.css'
-import 'element-plus/theme-chalk/dark/css-vars.css'
-
 import './assets/style/base.css'
-import './style.css'
+import { Init } from './scripts/ipc'
+import { GetConfig } from './scripts/ipc/config'
+import { applyTheme } from './scripts/theme'
 
-const app = createApp(App)
-app.use(ElementPlus);
-app.mount('#app')
-Init();
-GetConfig().then(config =>{console.log("[CONFIG]: ", JSON.stringify(config));});
-postMessage({ payload: 'removeLoading' }, '*');
+async function bootstrap(): Promise<void> {
+  // 先定主题，再挂载，避免首帧闪白；读取失败时退回浅色，保证界面能挂载
+  let theme: 'light' | 'dark' = 'light'
+  try {
+    const config = await GetConfig()
+    theme = config?.theme === 'dark' ? 'dark' : 'light'
+  } catch {
+    theme = 'light'
+  }
+  applyTheme(theme)
+
+  createApp(App).mount('#app')
+  Init()
+  document.getElementById('boot')?.remove()
+}
+
+void bootstrap()

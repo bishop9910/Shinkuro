@@ -1,12 +1,86 @@
-@font-face {
-    font-family: Majesti-Banner-MediumItalic;
-    src: url(./fonts/Noto_Mono_for_Powerline.ttf);
+/* ==========================================================================
+   Shinkuro — vault instrument panel
+   Tokens, reset, typography and primitives shared by every view.
+   ========================================================================== */
+
+:root {
+  /* type */
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system,
+    "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
+  --font-display: Bahnschrift, "Segoe UI Variable Display", "Segoe UI", system-ui,
+    "Microsoft YaHei UI", sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, "Courier New", monospace;
+
+  /* light: drafting paper */
+  --room: #e4e2da;
+  --panel: #f2f0e9;
+  --raised: #faf8f2;
+  --line: #cbc7bb;
+  --line-strong: #b2ad9f;
+  --ink: #17191c;
+  --ink-2: #54585f;
+  --ink-3: #63676d;
+  --brass: #866526;
+  --brass-hi: #a37f33;
+  --brass-soft: rgba(134, 101, 38, 0.12);
+  --stamp: #a33d2a;
+  --stamp-soft: rgba(163, 61, 42, 0.1);
+  --safe: #4f7a5a;
+  --safe-soft: rgba(79, 122, 90, 0.12);
+  --ink-inverse: #f8f4e8;
+  --hair: rgba(20, 22, 26, 0.14);
+  --shadow: 0 18px 40px -26px rgba(20, 22, 26, 0.55);
+  --ring: 0 0 0 2px var(--room), 0 0 0 4px rgba(134, 101, 38, 0.35);
+
+  /* machined corners: nothing on this instrument is a jelly bean */
+  --r-1: 2px;
+  --r-2: 3px;
+  --r-3: 5px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  --dur: 160ms;
+  --ease: cubic-bezier(0.2, 0.7, 0.3, 1);
+
+  color-scheme: light;
 }
 
-* {
+html.dark {
+  --room: #0d0f12;
+  --panel: #15181d;
+  --raised: #1c2027;
+  --line: #2a3038;
+  --line-strong: #3a424d;
+  --ink: #e9e4d8;
+  --ink-2: #a8adb6;
+  --ink-3: #7e848c;
+  --brass: #c9a05a;
+  --brass-hi: #e0be7c;
+  --brass-soft: rgba(201, 160, 90, 0.14);
+  --stamp: #c0563f;
+  --stamp-soft: rgba(192, 86, 63, 0.14);
+  --safe: #7b9e82;
+  --safe-soft: rgba(123, 158, 130, 0.16);
+  --ink-inverse: #14110a;
+  --hair: rgba(233, 228, 216, 0.12);
+  --shadow: 0 26px 60px -30px rgba(0, 0, 0, 0.85);
+  --ring: 0 0 0 2px var(--room), 0 0 0 4px rgba(201, 160, 90, 0.45);
+
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
   margin: 0;
   padding: 0;
-  box-sizing: border-box;
 }
 
 html,
@@ -16,13 +90,279 @@ body,
 }
 
 body {
-  font-family: 'Arial', sans-serif;
-  line-height: 1.6;
-  color: #333;
-  overflow-x: hidden; /* 防止动画溢出导致滚动条 */
-  background-color: #f3f4f6;
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink);
+  background: var(--room);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
-html.dark body {
-  background-color: #030712;
+::selection {
+  background: var(--brass-soft);
+  color: var(--ink);
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border: 3px solid var(--room);
+  border-radius: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.15;
+  color: var(--ink);
+}
+
+/* ---------- text helpers ---------- */
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
+/* Nameplate lettering, used only where a real machine would engrave a label. */
+.plate-label {
+  font-family: var(--font-display);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.dim {
+  color: var(--ink-2);
+}
+
+.faint {
+  color: var(--ink-3);
+}
+
+/* ---------- buttons ---------- */
+
+.btn {
+  --btn-bg: transparent;
+  --btn-fg: var(--ink);
+  --btn-bd: var(--line-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 13px;
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--btn-fg);
+  background: var(--btn-bg);
+  border: 1px solid var(--btn-bd);
+  border-radius: var(--r-1);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    color var(--dur) var(--ease),
+    transform 90ms var(--ease);
+}
+
+.btn:hover:not(:disabled) {
+  border-color: var(--ink-3);
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.btn--primary {
+  --btn-bg: var(--brass);
+  --btn-fg: var(--ink-inverse);
+  --btn-bd: var(--brass);
+}
+.btn--primary:hover:not(:disabled) {
+  --btn-bg: var(--brass-hi);
+  --btn-bd: var(--brass-hi);
+}
+
+.btn--danger {
+  --btn-fg: var(--stamp);
+  --btn-bd: color-mix(in srgb, var(--stamp) 55%, transparent);
+}
+.btn--danger:hover:not(:disabled) {
+  --btn-bg: var(--stamp-soft);
+  --btn-bd: var(--stamp);
+}
+
+.btn--ghost {
+  --btn-bd: transparent;
+  --btn-fg: var(--ink-2);
+}
+.btn--ghost:hover:not(:disabled) {
+  --btn-fg: var(--ink);
+  --btn-bd: var(--line);
+}
+
+.btn--lg {
+  height: 44px;
+  padding: 0 20px;
+  font-size: 13.5px;
+  letter-spacing: 0.06em;
+}
+
+.btn--sm {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
+.btn--icon {
+  width: 34px;
+  padding: 0;
+}
+
+/* ---------- fields ---------- */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field__label {
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: var(--ink-2);
+}
+
+.input {
+  width: 100%;
+  height: 38px;
+  padding: 0 11px;
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+  color: var(--ink);
+  background: var(--room);
+  border: 1px solid var(--line);
+  border-radius: var(--r-1);
+  transition:
+    border-color var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
+}
+
+.input::placeholder {
+  color: var(--ink-3);
+}
+
+.input:hover {
+  border-color: var(--line-strong);
+}
+
+.input:focus {
+  outline: none;
+  border-color: var(--brass);
+  box-shadow: 0 0 0 1px var(--brass) inset;
+}
+
+.input--mono {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.input--readonly {
+  color: var(--ink-2);
+  cursor: default;
+  background: transparent;
+  border-style: dashed;
+}
+
+.field__error {
+  font-size: 12px;
+  color: var(--stamp);
+}
+
+/* ---------- misc ---------- */
+
+.hairline {
+  height: 1px;
+  background: var(--line);
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink-2);
+}
+
+.pill__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.pill--safe {
+  color: var(--safe);
+  border-color: color-mix(in srgb, var(--safe) 45%, transparent);
+  background: var(--safe-soft);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
 }

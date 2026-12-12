@@ -23,7 +23,7 @@
 
 | 层 | 技术 |
 |----|------|
-| 界面 | Vue 3 + Element Plus + Tailwind CSS v4 |
+| 界面 | Vue 3（自绘组件，无 UI 组件库） |
 | 桌面壳 | Electron + vite-plugin-electron |
 | 加密引擎 | C++17 + OpenSSL（AES-256-GCM / PBKDF2-HMAC-SHA256 / HKDF） |
 

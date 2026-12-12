@@ -5,12 +5,76 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline';" />
     <title>Shinkuro 保险柜</title>
-    <script>
-      const appName = 'Shinkuro 保险柜';
-      document.title = `${appName}`;
-    </script>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #0d0f12;
+      }
+      #boot {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        background: #0d0f12;
+        color: #e9e4d8;
+        font-family: Bahnschrift, "Segoe UI", system-ui, sans-serif;
+      }
+      #boot .boot__mark {
+        font-size: 15px;
+        font-weight: 600;
+        letter-spacing: 0.42em;
+        text-indent: 0.42em;
+        color: #c9a05a;
+      }
+      #boot .boot__line {
+        position: relative;
+        width: 132px;
+        height: 1px;
+        overflow: hidden;
+        background: #2a3038;
+      }
+      #boot .boot__line::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: #c9a05a;
+        transform: translateX(-100%);
+        animation: boot-sweep 1.5s ease-in-out infinite;
+      }
+      #boot .boot__text {
+        font-size: 11px;
+        letter-spacing: 0.24em;
+        text-indent: 0.24em;
+        color: #7e848c;
+      }
+      @keyframes boot-sweep {
+        50% {
+          transform: translateX(0);
+        }
+        100% {
+          transform: translateX(100%);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #boot .boot__line::after {
+          animation: none;
+          transform: none;
+          opacity: 0.6;
+        }
+      }
+    </style>
   </head>
   <body>
+    <div id="boot" aria-hidden="true">
+      <div class="boot__mark">SHINKURO</div>
+      <div class="boot__line"></div>
+      <div class="boot__text">正在打开保险柜</div>
+    </div>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

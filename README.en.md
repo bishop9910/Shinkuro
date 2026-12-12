@@ -21,7 +21,7 @@ A local encrypted vault: files are stored with **AES-256-GCM**, the UI handles i
 
 | Layer | Technology |
 |-------|------------|
-| UI | Vue 3 + Element Plus + Tailwind CSS v4 |
+| UI | Vue 3 (hand-built components, no UI library) |
 | Desktop shell | Electron + vite-plugin-electron |
 | Crypto engine | C++17 + OpenSSL (AES-256-GCM / PBKDF2-HMAC-SHA256 / HKDF) |
 

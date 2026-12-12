@@ -2,15 +2,16 @@
 import { onMounted, ref } from 'vue'
 import VaultHome from './components/VaultHome.vue'
 import VaultBrowser from './components/VaultBrowser.vue'
+import GfToasts from './components/ui/GfToasts.vue'
 import { isOpen } from './scripts/ipc/vault'
 import { GetConfigSafe } from './scripts/ipc/config'
 import { applyTheme } from './scripts/theme'
 
 const vaultOpen = ref(false)
 const vaultPath = ref('')
+const ready = ref(false)
 
 onMounted(async () => {
-  // 恢复上次保存的主题
   try {
     const config = await GetConfigSafe()
     applyTheme(config?.theme === 'dark' ? 'dark' : 'light')
@@ -18,29 +19,57 @@ onMounted(async () => {
     applyTheme('light')
   }
 
-  // 恢复保险柜打开状态
   try {
     const state = await isOpen()
     vaultOpen.value = state.open
   } catch {
     vaultOpen.value = false
   }
+
+  ready.value = true
+  document.getElementById('boot')?.remove()
 })
 
-function onOpened(path: string) {
+function onOpened(path: string): void {
   vaultPath.value = path
   vaultOpen.value = true
 }
 
-function onLocked() {
+function onLocked(): void {
   vaultPath.value = ''
   vaultOpen.value = false
 }
 </script>
 
 <template>
-  <div class="min-h-screen bg-gray-100 text-gray-800 dark:bg-gray-950 dark:text-gray-200">
-    <VaultHome v-if="!vaultOpen" @opened="onOpened" />
-    <VaultBrowser v-else :path="vaultPath" @locked="onLocked" />
+  <div class="app">
+    <Transition name="view" mode="out-in">
+      <VaultHome v-if="!vaultOpen" key="home" @opened="onOpened" />
+      <VaultBrowser v-else key="vault" :path="vaultPath" @locked="onLocked" />
+    </Transition>
+    <GfToasts />
   </div>
 </template>
+
+<style scoped>
+.app {
+  height: 100%;
+}
+
+.view-enter-active,
+.view-leave-active {
+  transition:
+    opacity 180ms var(--ease),
+    transform 180ms var(--ease);
+}
+
+.view-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+.view-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+</style>
