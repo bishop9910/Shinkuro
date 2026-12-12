@@ -41,7 +41,17 @@ if (os.release().startsWith('6.1')) app.disableHardwareAcceleration();
 // Set application name for Windows 10+ notifications
 if (process.platform === 'win32') app.setAppUserModelId(app.getName());
 
-if (!app.requestSingleInstanceLock()) {
+// In development keep Chromium's profile inside the repository. Using the
+// production profile (%APPDATA%\Shinkuro) means a stale SingletonLock or a
+// profile directory without write access kills the new instance before any
+// window is created, which surfaces only as "no window + cannot find process".
+if (!app.isPackaged) {
+  app.setPath('userData', path.join(process.env.APP_ROOT, '.dev-user-data'));
+}
+
+// The single-instance lock also lives in userData; skip it in development so a
+// leftover dev process can never block the next `pnpm dev`.
+if (app.isPackaged && !app.requestSingleInstanceLock()) {
   app.quit();
   process.exit(0);
 }
