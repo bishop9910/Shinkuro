@@ -179,7 +179,6 @@ async function submit(): Promise<void> {
             </p>
             <p class="intro__hint">
               <span class="pill pill--safe"><span class="pill__dot" />未解锁</span>
-              <span class="faint">数据不出本机</span>
             </p>
           </div>
         </div>
