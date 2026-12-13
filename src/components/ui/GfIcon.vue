@@ -17,6 +17,7 @@ type IconName =
   | 'gauge'
   | 'shield'
   | 'chevron'
+  | 'search'
 
 withDefaults(
   defineProps<{
@@ -47,6 +48,7 @@ const paths: Record<IconName, string> = {
   gauge: 'M4 17a8 8 0 1 1 16 0M12 13l4-3.5',
   shield: 'M12 3.5l7 2.8v6c0 4.3-3 7.2-7 8.2-4-1-7-3.9-7-8.2v-6z',
   chevron: 'M9 6l6 6-6 6',
+  search: 'M10.5 4.5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M15 15l4.5 4.5',
 }
 </script>
 

@@ -17,6 +17,8 @@ import {  addFiles,
   openFile,
 } from '../scripts/ipc/vault'
 import type { Config, VaultEntry } from '../../type'
+import { fileTypeOf } from '../scripts/file-type'
+import type { FileType } from '../scripts/file-type'
 
 const props = defineProps<{ path: string; config: Config }>()
 const emit = defineEmits<{
@@ -42,6 +44,57 @@ const confirm = ref<{ names: string[]; busy: boolean } | null>(null)
 const idleMinutes = computed(() => props.config?.idleLockMinutes ?? 20)
 let dragDepth = 0
 let lastPing = 0
+
+// ---- 文件搜索（方案 A：只在已加载列表上过滤，不碰后端与索引） ----
+const search = ref('')
+const searchInput = ref<HTMLInputElement | null>(null)
+const query = computed(() => search.value.trim().toLowerCase())
+const filtered = computed(() =>
+  query.value ? files.value.filter((f) => f.name.toLowerCase().includes(query.value)) : files.value,
+)
+
+const typeCache = new Map<string, FileType>()
+function typeOf(name: string): FileType {
+  let type = typeCache.get(name)
+  if (!type) {
+    type = fileTypeOf(name)
+    typeCache.set(name, type)
+  }
+  return type
+}
+
+/** 把文件名按搜索词切成可高亮的片段。 */
+function segments(name: string): { text: string; hit: boolean }[] {
+  const q = query.value
+  if (!q) return [{ text: name, hit: false }]
+  const lower = name.toLowerCase()
+  const parts: { text: string; hit: boolean }[] = []
+  let at = 0
+  while (at < name.length) {
+    const hit = lower.indexOf(q, at)
+    if (hit < 0) {
+      parts.push({ text: name.slice(at), hit: false })
+      break
+    }
+    if (hit > at) parts.push({ text: name.slice(at, hit), hit: false })
+    parts.push({ text: name.slice(hit, hit + q.length), hit: true })
+    at = hit + q.length
+  }
+  return parts
+}
+
+function onSearchKeydown(event: KeyboardEvent): void {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+    if (files.value.length === 0) return
+    event.preventDefault()
+    searchInput.value?.focus()
+    searchInput.value?.select()
+    return
+  }
+  if (event.key === 'Escape' && document.activeElement === searchInput.value) {
+    search.value = ''
+  }
+}
 
 const passwordOpen = ref(false)
 const pwdForm = reactive({ old: '', fresh: '', confirm: '' })
@@ -84,8 +137,17 @@ const confirmOpen = computed({
   },
 })
 
-const allSelected = computed(() => files.value.length > 0 && selected.value.size === files.value.length)
+const allSelected = computed(
+  () => filtered.value.length > 0 && filtered.value.every((f) => selected.value.has(f.name)),
+)
 const someSelected = computed(() => selected.value.size > 0 && !allSelected.value)
+const hiddenSelected = computed(() => {
+  if (!query.value) return 0
+  const visible = new Set(filtered.value.map((f) => f.name))
+  let count = 0
+  for (const name of selected.value) if (!visible.has(name)) count += 1
+  return count
+})
 
 function formatSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return '—'
@@ -153,7 +215,13 @@ function toggleSelected(name: string): void {
 }
 
 function toggleSelectAll(): void {
-  selected.value = allSelected.value ? new Set() : new Set(files.value.map((f) => f.name))
+  const next = new Set(selected.value)
+  if (allSelected.value) {
+    for (const f of filtered.value) next.delete(f.name)
+  } else {
+    for (const f of filtered.value) next.add(f.name)
+  }
+  selected.value = next
 }
 
 function clearSelection(): void {
@@ -325,6 +393,7 @@ onMounted(() => {
   window.ipcRenderer.on('vault:auto-locked', onAutoLocked)
   window.addEventListener('pointerdown', pingActivity, { passive: true })
   window.addEventListener('keydown', pingActivity)
+  window.addEventListener('keydown', onSearchKeydown)
   window.addEventListener('wheel', pingActivity, { passive: true })
   void load()
 })
@@ -334,6 +403,7 @@ onBeforeUnmount(() => {
   window.ipcRenderer.off('vault:auto-locked', onAutoLocked)
   window.removeEventListener('pointerdown', pingActivity)
   window.removeEventListener('keydown', pingActivity)
+  window.removeEventListener('keydown', onSearchKeydown)
   window.removeEventListener('wheel', pingActivity)
 })
 </script>
@@ -429,6 +499,33 @@ onBeforeUnmount(() => {
       </aside>
 
       <main class="ledger">
+        <div v-if="files.length > 0" class="ledger__tool">
+          <label class="search" title="按文件名搜索（Ctrl+F）">
+            <GfIcon name="search" :size="14" />
+            <input
+              ref="searchInput"
+              v-model="search"
+              class="search__input"
+              type="text"
+              placeholder="搜索文件名"
+              spellcheck="false"
+              autocomplete="off"
+            />
+            <button
+              v-if="search"
+              type="button"
+              class="search__clear"
+              aria-label="清空搜索"
+              @click="search = ''"
+            >
+              <GfIcon name="close" :size="12" />
+            </button>
+          </label>
+          <span v-if="query" class="ledger__match mono">
+            匹配 {{ filtered.length }} / {{ files.length }}
+          </span>
+        </div>
+
         <div class="ledger__head" aria-hidden="true">
           <span class="col-check">
             <input
@@ -447,6 +544,9 @@ onBeforeUnmount(() => {
 
         <div v-if="selected.size > 0" class="bulkbar">
           <span class="bulkbar__count">已选 {{ selected.size }} 项</span>
+          <span v-if="hiddenSelected > 0" class="faint">
+            （其中 {{ hiddenSelected }} 项不在搜索结果中）
+          </span>
           <button type="button" class="link" @click="onExtractSelected">提取所选</button>
           <button type="button" class="link link--danger" @click="askDeleteSelected">删除所选</button>
           <button type="button" class="link bulkbar__clear" @click="clearSelection">取消选择</button>
@@ -494,8 +594,19 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
+        <div v-else-if="filtered.length === 0" class="empty">
+          <span class="empty__seal">
+            <GfIcon name="search" :size="22" />
+          </span>
+          <h2 class="empty__title">没有匹配的文件</h2>
+          <p class="empty__text">
+            在 {{ files.length }} 个文件里没有找到包含「{{ search.trim() }}」的文件名。
+          </p>
+          <button type="button" class="btn btn--ghost" @click="search = ''">清除搜索</button>
+        </div>
+
         <ul v-else class="rows">
-          <li v-for="file in files" :key="file.name" class="row" @dblclick="onOpen(file.name)">
+          <li v-for="file in filtered" :key="file.name" class="row" @dblclick="onOpen(file.name)">
             <span class="col-check">
               <input
                 type="checkbox"
@@ -507,16 +618,21 @@ onBeforeUnmount(() => {
               />
             </span>
             <div class="row__name">
-              <svg class="row__file" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  d="M6.5 3.5h7l4 4v13h-11zM13.5 3.5v4h4"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.5"
-                  stroke-linejoin="round"
-                />
-              </svg>
-              <span class="row__title" :title="file.name">{{ file.name }}</span>
+              <span
+                class="ftype"
+                :class="`ftype--${typeOf(file.name).tone}`"
+                :title="typeOf(file.name).label"
+                aria-hidden="true"
+              >
+                {{ typeOf(file.name).tag }}
+              </span>
+              <span class="row__title" :title="file.name">
+                <template v-for="(part, index) in segments(file.name)" :key="index">
+                  <mark v-if="part.hit" class="hit">{{ part.text }}</mark>
+                  <template v-else>{{ part.text }}</template>
+                </template>
+              </span>
+              <span class="sr-only">{{ typeOf(file.name).label }}</span>
             </div>
             <div class="row__size mono">{{ formatSize(file.size) }}</div>
             <div class="row__time mono">{{ formatTime(file.mtime) }}</div>
@@ -865,13 +981,6 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-.row__file {
-  width: 15px;
-  height: 15px;
-  flex: none;
-  color: var(--ink-3);
-}
-
 .row__title {
   font-size: 13px;
   white-space: nowrap;
@@ -1065,5 +1174,126 @@ onBeforeUnmount(() => {
 .dropzone__card strong {
   font-size: 14px;
   letter-spacing: 0.02em;
+}
+
+/* ---------- search & file type ---------- */
+
+.ledger__tool {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--hair);
+}
+
+.search {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  width: 240px;
+  height: 28px;
+  padding: 0 8px;
+  color: var(--ink-3);
+  background: var(--room);
+  border: 1px solid var(--line);
+  border-radius: var(--r-1);
+  transition:
+    border-color 120ms var(--ease),
+    box-shadow 120ms var(--ease);
+}
+
+.search:focus-within {
+  color: var(--ink-2);
+  border-color: color-mix(in srgb, var(--brass) 55%, var(--line));
+  box-shadow: var(--ring);
+}
+
+.search__input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  outline: none;
+}
+
+.search__input::placeholder {
+  color: var(--ink-3);
+}
+
+.search__clear {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  color: var(--ink-3);
+  background: none;
+  border: 0;
+  border-radius: var(--r-1);
+  cursor: pointer;
+}
+
+.search__clear:hover {
+  color: var(--ink);
+  background: var(--raised);
+}
+
+.ledger__match {
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: var(--ink-3);
+}
+
+.ftype {
+  display: inline-grid;
+  place-items: center;
+  min-width: 34px;
+  height: 16px;
+  padding: 0 4px;
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: var(--ink-3);
+  border: 1px solid var(--line-strong);
+  border-radius: 1px;
+}
+
+.ftype--brass {
+  color: var(--brass);
+  border-color: color-mix(in srgb, var(--brass) 55%, transparent);
+}
+
+.ftype--ok {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 50%, transparent);
+}
+
+.ftype--stamp {
+  color: var(--stamp);
+  border-color: color-mix(in srgb, var(--stamp) 50%, transparent);
+}
+
+.hit {
+  padding: 0 1px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--brass) 38%, transparent);
+  border-radius: 1px;
+}
+
+.empty__seal {
+  display: grid;
+  place-items: center;
+  width: 62px;
+  height: 62px;
+  margin-bottom: 4px;
+  color: var(--ink-3);
+  border: 1px solid var(--line);
+  border-radius: 50%;
 }
 </style>

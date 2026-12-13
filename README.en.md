@@ -8,6 +8,8 @@ A local encrypted vault: files are stored with **AES-256-GCM**, the UI handles i
 
 - **Create / open a vault**: `.vault` (encrypted container) and `.vault.idx` (encrypted index) are generated as a pair and bound to each other.
 - **Browse files**: name, size and modification time at a glance.
+- **Search**: filter the list by file name as you type (case-insensitive; `Ctrl+F` focuses the box, `Esc` clears it) and matched characters are highlighted in the name.
+- **File type badges**: common extensions get a small `PDF` / `IMG` / `XLS` / `ZIP` style plate; anything unrecognised is labelled `UNK` (unknown file).
 - **Drag & drop**: drop files onto the window to encrypt and store them, several at a time.
 - **Batch actions**: select multiple files, then extract them into one directory or delete them together.
 - **Idle auto-lock**: choose the idle timeout in settings (20 minutes by default, can be turned off); when it fires the keys are wiped and the password is required again.
@@ -68,7 +70,8 @@ A local encrypted vault: files are stored with **AES-256-GCM**, the UI handles i
 
 ## 🧱 Requirements
 
-- **Node.js 22+** (required by Electron 45) and **pnpm**
+- **Node.js** (22+ recommended; required by Electron 45)
+- **pnpm** (package manager)
 - **g++ (MinGW-w64)** + **OpenSSL (libcrypto, static library)**
 
   ```sh
@@ -102,9 +105,10 @@ pnpm dev
 1. **Create a vault**: click "Create Vault" on the home page → choose a location → set a password.
 2. **Open a vault**: click "Open Vault" on the home page → choose a `.vault` file → enter the password.
 3. **Add files**: after opening, click "Add Files" (multi-select is supported). The app automatically refuses to add the vault itself (`.vault` / `.vault.idx`).
-4. **Open / extract files**: double-click a file name to open it with the system program, or click "Extract" to save it elsewhere.
-5. **Change password**: click "Change Password", then enter the current and the new password.
-6. **Lock**: click "Lock" or simply close the window; sensitive data is wiped immediately.
+4. **Search**: type in the box above the list to filter files; `Ctrl+F` focuses it, `Esc` clears it.
+5. **Open / extract files**: double-click a file name to open it with the system program, or click "Extract" to save it elsewhere.
+6. **Change password**: click "Change Password", then enter the current and the new password.
+7. **Lock**: click "Lock" or simply close the window; sensitive data is wiped immediately.
 
 ## 📦 Packaging
 
