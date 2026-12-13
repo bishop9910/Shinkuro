@@ -36,12 +36,23 @@ export function checkConfig(): void{
     if(!isConfigFileExist()){
       ConfigInit();
     }
+    migrateConfigFile();
   }catch(e){
     // A broken config directory must never stop the app from opening: the
     // renderer falls back to defaults when the file cannot be read.
     console.error("[config] initialise failed:", e);
   }
   console.log("Config File Ready");
+}
+
+/** Fills in keys added after a config file was first written (e.g. `palette`). */
+export function normalizeConfig(raw: Partial<Config> | undefined): Config{
+  const theme = raw?.theme === "dark" ? "dark" : "light";
+  const palette = raw?.palette === "rose" || raw?.palette === "celadon" ? raw.palette : "steel";
+  const idle = typeof raw?.idleLockMinutes === "number" && Number.isFinite(raw.idleLockMinutes)
+    ? Math.min(720, Math.max(0, Math.round(raw.idleLockMinutes)))
+    : DEFAULT_IDLE_LOCK_MINUTES;
+  return { theme, palette, idleLockMinutes: idle };
 }
 
 export function getConfig(): Config | undefined{
@@ -88,5 +99,23 @@ function migrateLegacyConfig(): void{
     console.log("[config] migrated legacy config from", legacy);
   }catch(e){
     console.warn("[config] legacy config migration skipped:", e);
+  }
+}
+
+/** Rewrites config files written by older builds so every key exists. */
+function migrateConfigFile(): void{
+  if(!isConfigFileExist()){
+    return;
+  }
+  try{
+    const raw = ReadJSON(ConfigFilePath()) as Partial<Config>;
+    const normalized = normalizeConfig(raw);
+    if(JSON.stringify(raw) === JSON.stringify(normalized)){
+      return;
+    }
+    writeConfig(normalized);
+    console.log("[config] migrated config.json to the current schema");
+  }catch(e){
+    console.warn("[config] config schema migration skipped:", e);
   }
 }

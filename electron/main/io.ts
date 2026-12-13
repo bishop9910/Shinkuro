@@ -26,7 +26,9 @@ export function Exist(path: string): boolean{
 }
 
 export function ReadJSON(path: string): object{
-  return JSON.parse(fs.readFileSync(path).toString());
+  // Tolerate a UTF-8 BOM: hand-edited or tool-written files may include one,
+  // and JSON.parse rejects it.
+  return JSON.parse(fs.readFileSync(path).toString().replace(/^\uFEFF/, ""));
 }
 
 export function WriteJSON(path: string, object: object): void{

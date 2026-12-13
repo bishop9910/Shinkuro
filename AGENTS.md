@@ -32,6 +32,7 @@ pnpm exec vue-tsc --noEmit
 - 文档成对维护：`README.md` ↔ `README.en.md`，`cpp_backend/README.md` ↔ `cpp_backend/README.en.md`，`AGENTS.md` ↔ `AGENTS.en.md`。改一边必须同步另一边。
 - 开发态临时解密文件落在 userData 下的 `vault-temp/`（见 `.dev-user-data/vault-temp`），选择顺序为 `%TEMP%\shinkuro-vault` → `%LOCALAPPDATA%\Shinkuro\vault-temp` → `<vault 所在目录>\.shinkuro-temp`。
 - 外观是二维的：`theme`（`light` / `dark`）× `palette`（`steel` / `rose` / `celadon`），两个键都持久化在 `config.json`。令牌在 `src/assets/style/base.css` 的 `html:not(.dark)[data-palette=...]` 与 `html.dark[data-palette=...]` 块里；`applyTheme(theme, palette)` 同时切 `html.dark` 和 `data-palette`。**改配色只动令牌，不要在组件里写死色值**（设置页的色卡缩略图除外）。
+- `config.json` 的所有读写走 `electron/main/` 的 `ReadJSON` / `writeConfig`：`ReadJSON` 会剥掉 UTF-8 BOM。新增配置键时必须同时加进 `config.ts` 的 `normalizeConfig()`，旧的配置在启动时由 `migrateConfigFile()` 自动补齐（幂等，不改变已有值）。
 
 ## 4. Windows 完整性级别（Low Mandatory Level）排障
 
