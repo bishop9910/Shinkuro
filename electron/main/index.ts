@@ -220,6 +220,10 @@ ipcMain.handle('edit-config', (_e, data: Partial<Config>) => {
   }
   const current = getConfig()
   const theme = data.theme === 'dark' || data.theme === 'light' ? data.theme : current?.theme ?? 'light'
+  const palette =
+    data.palette === 'steel' || data.palette === 'rose' || data.palette === 'celadon'
+      ? data.palette
+      : current?.palette ?? 'steel'
   const rawIdle =
     typeof data.idleLockMinutes === 'number' ? data.idleLockMinutes : current?.idleLockMinutes
   const idleLockMinutes =
@@ -227,6 +231,7 @@ ipcMain.handle('edit-config', (_e, data: Partial<Config>) => {
 
   const result = writeConfig({
     theme,
+    palette,
     ...(idleLockMinutes !== undefined ? { idleLockMinutes } : {}),
   })
   if (result.ok) {
