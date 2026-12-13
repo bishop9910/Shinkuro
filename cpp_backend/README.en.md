@@ -6,14 +6,16 @@ A standalone-process encrypted vault engine. The Electron main process talks to 
 
 ## Dependencies (the only third-party library you need)
 
-| Dependency | Purpose | Install (MinGW-w64 / MSYS2) |
-|------------|---------|-----------------------------|
-| **OpenSSL (libcrypto)** | AES-256-GCM, PBKDF2-HMAC-SHA256, HKDF, secure random | `pacman -S mingw-w64-x86_64-openssl` |
-| g++ (MinGW-w64) | Compiler | `pacman -S mingw-w64-x86_64-gcc` |
+| Dependency | Purpose | Install (Windows / MSYS2) | Install (Linux) |
+|------------|---------|---------------------------|-----------------|
+| **OpenSSL (libcrypto)** | AES-256-GCM, PBKDF2-HMAC-SHA256, HKDF, secure random | `pacman -S mingw-w64-x86_64-openssl` | `apt install libssl-dev` (Arch: `openssl`; Fedora: `openssl-devel`) |
+| g++ | Compiler | `pacman -S mingw-w64-x86_64-gcc` | `apt install build-essential` (or the distro equivalent) |
 
 > The JSON parser is self-contained (`src/json.hpp`); there are no other third-party dependencies.
 
 ## Build
+
+Windows (MinGW-w64, statically linked):
 
 ```bat
 cd cpp_backend
@@ -21,9 +23,18 @@ build.bat            REM release build ( -O2 )
 build.bat debug      REM debug build ( -O0 -g )
 ```
 
-Output: `cpp_backend/build/vault_backend.exe`. It is compiled with `-static`, so libstdc++ /
+Linux (distro g++):
+
+```sh
+bash cpp_backend/build.sh          # release build ( -O2 )
+bash cpp_backend/build.sh debug    # debug build ( -O0 -g )
+```
+
+Windows output: `cpp_backend/build/vault_backend.exe`, compiled with `-static`, so libstdc++ /
 libgcc / winpthread / libcrypto are all linked into the exe and **no additional runtime DLLs
 are required**; it starts on any machine (no more `0xC0000135 missing DLL`).
+
+Linux output: `cpp_backend/build/vault_backend` (no suffix); it links against the system OpenSSL runtime.
 
 - You need the **static** OpenSSL library (the standard `mingw-w64-*-openssl` packages already ship `libcrypto.a`).
 - If the link fails with missing `std::filesystem` symbols (g++ < 9), append `-lstdc++fs` at the end of the command line.

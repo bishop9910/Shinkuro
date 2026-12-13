@@ -62,8 +62,8 @@ A local encrypted vault: files are stored with **AES-256-GCM**, the UI handles i
 │ │ │                      OpenSSL wrappers (AES-256-GCM / PBKDF2 / HKDF)
 │ │ ├── json.hpp           Self-contained JSON parser
 │ │ └── util.hpp           Utilities (hex / UTF-8 paths / constant-time compare)
-│ ├── build.bat            Build script (MinGW-w64)
-│ ├── build.sh             Build script (MSYS2 bash)
+│ ├── build.bat            Build script (Windows / MinGW-w64)
+│ ├── build.sh             Build script (Linux / g++)
 │ └── README.md            Backend file format / RPC protocol docs
 ├── electron-builder.json5 Packaging config
 └── package.json
@@ -73,11 +73,18 @@ A local encrypted vault: files are stored with **AES-256-GCM**, the UI handles i
 
 - **Node.js** (22+ recommended; required by Electron 45)
 - **pnpm** (package manager)
-- **g++ (MinGW-w64)** + **OpenSSL (libcrypto, static library)**
+- **g++** + **OpenSSL (libcrypto)**: MinGW-w64 on Windows (static library), distro g++ + libssl-dev on Linux.
 
   ```sh
-  # MSYS2
+  # Windows (MSYS2)
   pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-openssl
+
+  # Debian / Ubuntu
+  sudo apt install build-essential libssl-dev
+  # Arch
+  sudo pacman -S base-devel openssl
+  # Fedora
+  sudo dnf install gcc-c++ openssl-devel
   ```
 
   > OpenSSL is the only third-party library the backend uses; the JSON parser is self-contained (`cpp_backend/src/json.hpp`). See [cpp_backend/README.en.md](cpp_backend/README.en.md) for details.
@@ -89,8 +96,11 @@ A local encrypted vault: files are stored with **AES-256-GCM**, the UI handles i
 git clone https://github.com/bishop9910/Shinkuro.git
 cd Shinkuro
 
-# 2. Build the C++ crypto backend (produces cpp_backend/build/vault_backend.exe, statically linked with no DLL dependencies)
+# 2. Build the C++ crypto backend
+#    Windows: produces cpp_backend/build/vault_backend.exe (static, no DLL dependencies)
 pnpm build:backend
+#    Linux: produces cpp_backend/build/vault_backend
+bash cpp_backend/build.sh
 
 # 3. Install dependencies
 pnpm install
@@ -99,7 +109,9 @@ pnpm install
 pnpm dev
 ```
 
-> `pnpm build:backend` can be invoked from any directory; the script switches to its own directory automatically.
+> `pnpm build:backend` only works on Windows (it calls `cpp_backend\build.bat`); on Linux use
+> `bash cpp_backend/build.sh` (the binary has no `.exe` suffix). Both scripts switch to their own
+> directory first, so they can be invoked from anywhere.
 
 ## 🖱️ Usage
 
@@ -116,15 +128,18 @@ pnpm dev
 
 ```sh
 # Build the backend
-pnpm build:backend
+pnpm build:backend          # Windows
+# bash cpp_backend/build.sh # Linux
 
 # Type-check + build the frontend + package with electron-builder
 pnpm build
 ```
 
-Artifacts land in `release/<version>/`, e.g. `Shinkuro-Windows-<version>-Setup.exe`.
+Artifacts land in `release/<version>/`, e.g. `Shinkuro-Windows-<version>-Setup.exe` (Windows)
+or `Shinkuro-Linux-<version>.AppImage` (Linux).
 
-> The backend is compiled with `-static`; `libstdc++` / `libgcc` / `winpthread` / `libcrypto` are all linked into the exe.
+> On Windows the backend is compiled with `-static`; `libstdc++` / `libgcc` / `winpthread` /
+> `libcrypto` are all linked into the exe. On Linux it uses the system OpenSSL runtime.
 
 ## 🔐 Security design
 

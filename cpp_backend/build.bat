@@ -10,7 +10,7 @@ REM      MSYS2 : pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-openssl
 REM
 REM  Usage:  build.bat [debug]
 REM          Safe to run from any directory (e.g. `npm run build:backend` from
-REM          the project root) — it switches to its own directory first.
+REM          the project root) - it switches to its own directory first.
 REM
 REM  Notes: built with -static, so the exe has NO runtime DLL dependencies
 REM         (libstdc++ / libgcc / winpthread / libcrypto are all linked in).

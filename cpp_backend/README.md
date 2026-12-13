@@ -7,14 +7,16 @@
 
 ## 依赖（唯一需要安装的第三方库）
 
-| 依赖 | 用途 | 安装方式（MinGW-w64 / MSYS2） |
-|------|------|------------------------------|
-| **OpenSSL (libcrypto)** | AES-256-GCM、PBKDF2-HMAC-SHA256、HKDF、安全随机数 | `pacman -S mingw-w64-x86_64-openssl` |
-| g++ (MinGW-w64) | 编译 | `pacman -S mingw-w64-x86_64-gcc` |
+| 依赖 | 用途 | 安装方式（Windows / MSYS2） | 安装方式（Linux） |
+|------|------|------------------------------|-------------------|
+| **OpenSSL (libcrypto)** | AES-256-GCM、PBKDF2-HMAC-SHA256、HKDF、安全随机数 | `pacman -S mingw-w64-x86_64-openssl` | `apt install libssl-dev`（Arch：`openssl`；Fedora：`openssl-devel`） |
+| g++ | 编译 | `pacman -S mingw-w64-x86_64-gcc` | `apt install build-essential`（或发行版等价包） |
 
 > JSON 解析器已自研内置（`src/json.hpp`），无其他第三方依赖。
 
 ## 编译
+
+Windows（MinGW-w64，静态编译）：
 
 ```bat
 cd cpp_backend
@@ -22,9 +24,18 @@ build.bat            REM 发布版 ( -O2 )
 build.bat debug      REM 调试版 ( -O0 -g )
 ```
 
-产出：`cpp_backend/build/vault_backend.exe`。使用 `-static` 静态编译，libstdc++ /
+Linux（发行版 g++）：
+
+```sh
+bash cpp_backend/build.sh          # 发布版 ( -O2 )
+bash cpp_backend/build.sh debug    # 调试版 ( -O0 -g )
+```
+
+Windows 产出：`cpp_backend/build/vault_backend.exe`，使用 `-static` 静态编译，libstdc++ /
 libgcc / winpthread / libcrypto 全部链接进 exe，**无需任何额外的运行时 DLL**，
 拷贝到任意机器都能直接启动（不会再出现 `0xC0000135 DLL 缺失`）。
+
+Linux 产出：`cpp_backend/build/vault_backend`（无后缀），依赖系统 OpenSSL 运行库。
 
 - 需要 OpenSSL 的**静态库**（标准 `mingw-w64-*-openssl` 包已包含 `libcrypto.a`）。
 - 若链接报 `std::filesystem` 符号缺失（g++ < 9），在命令行末尾追加 `-lstdc++fs`。

@@ -64,8 +64,8 @@
 │ │ │                      OpenSSL 封装（AES-256-GCM / PBKDF2 / HKDF）
 │ │ ├── json.hpp           自研 JSON 解析器
 │ │ └── util.hpp           工具（hex / UTF-8 路径 / 常量时间比较）
-│ ├── build.bat            编译脚本（MinGW-w64）
-│ ├── build.sh             编译脚本（MSYS2 bash）
+│ ├── build.bat            编译脚本（Windows / MinGW-w64）
+│ ├── build.sh             编译脚本（Linux / g++）
 │ └── README.md            后端文件格式 / RPC 协议文档
 ├── electron-builder.json5  打包配置
 └── package.json
@@ -75,11 +75,18 @@
 
 - **Node.js**（推荐 22+，Electron 45 要求）
 - **pnpm**（包管理器）
-- **g++（MinGW-w64）** + **OpenSSL（libcrypto，需静态库）**
+- **g++** + **OpenSSL（libcrypto）**：Windows 用 MinGW-w64（需静态库），Linux 用发行版 g++ + libssl-dev。
 
   ```sh
-  # MSYS2
+  # Windows（MSYS2）
   pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-openssl
+
+  # Debian / Ubuntu
+  sudo apt install build-essential libssl-dev
+  # Arch
+  sudo pacman -S base-devel openssl
+  # Fedora
+  sudo dnf install gcc-c++ openssl-devel
   ```
 
   > 后端只用 OpenSSL 一个第三方库，JSON 解析器已自研内置（`cpp_backend/src/json.hpp`）。更多细节见 [cpp_backend/README.md](cpp_backend/README.md)。
@@ -91,8 +98,11 @@
 git clone https://github.com/bishop9910/Shinkuro.git
 cd Shinkuro
 
-# 2. 编译 C++ 加密后端（产出 cpp_backend/build/vault_backend.exe，静态编译无 DLL 依赖）
+# 2. 编译 C++ 加密后端
+#    Windows：产出 cpp_backend/build/vault_backend.exe（-static，无 DLL 依赖）
 pnpm build:backend
+#    Linux：产出 cpp_backend/build/vault_backend
+bash cpp_backend/build.sh
 
 # 3. 安装依赖
 pnpm install
@@ -101,7 +111,8 @@ pnpm install
 pnpm dev
 ```
 
-> `pnpm build:backend` 可从任意目录调用，脚本内部会自动切换到自身目录。
+> `pnpm build:backend` 只在 Windows 可用（内部调用 `cpp_backend\build.bat`）；Linux 用
+> `bash cpp_backend/build.sh`（产物无 `.exe` 后缀）。两个脚本都会自动切到自身目录，可从任意位置调用。
 
 ## 🖱️ 使用说明
 
@@ -118,7 +129,8 @@ pnpm dev
 
 ```sh
 # 编译后端
-pnpm build:backend
+pnpm build:backend          # Windows
+# bash cpp_backend/build.sh # Linux
 
 # 类型检查 + 构建前端 + electron-builder 打包
 pnpm build

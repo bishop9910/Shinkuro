@@ -10,7 +10,8 @@
 #      Arch:           sudo pacman -S base-devel openssl
 #      Fedora:         sudo dnf install gcc-c++ openssl-devel
 #
-#  Usage:  bash build-linux.sh [debug]
+#  Usage:  bash build.sh [debug]
+#          Safe to run from any directory (switches to its own directory first).
 # ============================================================================
 set -e
 

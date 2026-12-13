@@ -28,7 +28,7 @@
       }
     ],
     "artifactName": "${productName}-Windows-${version}-Setup.${ext}",
-    // Windows 平台专属：打包 .exe 后端
+    // Windows 骞冲彴涓撳睘锛氭墦鍖?.exe 鍚庣
     "extraResources": [
       {
         "from": "cpp_backend/build/vault_backend.exe",
@@ -48,7 +48,7 @@
       "AppImage"
     ],
     "artifactName": "${productName}-Linux-${version}.${ext}",
-    // Linux 平台专属：打包无后缀的 Linux 可执行文件
+    // Linux 骞冲彴涓撳睘锛氭墦鍖呮棤鍚庣紑鐨?Linux 鍙墽琛屾枃浠?
     "extraResources": [
       {
         "from": "cpp_backend/build/vault_backend",

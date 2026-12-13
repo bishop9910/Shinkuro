@@ -1,0 +1,13 @@
+# Normalize line endings across platforms.
+# Shell scripts must stay LF even on a Windows checkout, otherwise
+# `bash cpp_backend/build.sh` fails with "$'\r': command not found".
+* text=auto
+*.sh   text eol=lf
+*.cmd  text eol=crlf
+*.bat  text eol=crlf
+*.ps1  text eol=crlf
+
+# Binary assets
+*.png  binary
+*.ico  binary
+*.ttf  binary

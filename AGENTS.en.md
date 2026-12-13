@@ -18,7 +18,8 @@ Body text is in Simplified Chinese in [AGENTS.md](AGENTS.md); this English mirro
 
 ```powershell
 pnpm install
-pnpm build:backend      # build the C++ backend
+pnpm build:backend      # build the C++ backend (Windows, calls build.bat)
+bash cpp_backend/build.sh  # build the C++ backend (Linux, no .exe suffix on the output)
 pnpm dev                # development (vite + electron)
 pnpm build              # build the installer
 pnpm exec vue-tsc --noEmit
@@ -32,7 +33,7 @@ pnpm exec vue-tsc --noEmit
 - Documentation is maintained in pairs: `README.md` ↔ `README.en.md`, `cpp_backend/README.md` ↔ `cpp_backend/README.en.md`, `AGENTS.md` ↔ `AGENTS.en.md`. Changing one side requires syncing the other.
 - Development transient decrypted files live in `vault-temp/` under userData (see `.dev-user-data/vault-temp`); the fallback order is `%TEMP%\shinkuro-vault` → `%LOCALAPPDATA%\Shinkuro\vault-temp` → `<vault directory>\.shinkuro-temp`.
 - Appearance is two-dimensional: `theme` (`light` / `dark`) × `palette` (`steel` / `rose` / `celadon`), both persisted in `config.json`. Tokens live in the `html:not(.dark)[data-palette=...]` and `html.dark[data-palette=...]` blocks of `src/assets/style/base.css`; `applyTheme(theme, palette)` flips both `html.dark` and `data-palette`. **Change colours through those tokens only — do not hard-code colours inside components** (the palette swatches in Settings are the exception).
-- All `config.json` reads and writes go through `ReadJSON` / `writeConfig` in `electron/main/`: `ReadJSON` strips a UTF-8 BOM. When you add a config key, add it to `normalizeConfig()` in `config.ts` as well — old files are upgraded on startup by `migrateConfigFile()` (idempotent, never changes existing values). **Change colours through those tokens only — do not hard-code colours inside components** (the palette swatches in Settings are the exception).
+- All `config.json` reads and writes go through `ReadJSON` / `writeConfig` in `electron/main/`: `ReadJSON` strips a UTF-8 BOM. When you add a config key, add it to `normalizeConfig()` in `config.ts` as well — old files are upgraded on startup by `migrateConfigFile()` (idempotent, never changes existing values).
 
 ## 4. Windows integrity level (Low Mandatory Level) troubleshooting
 

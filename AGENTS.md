@@ -18,7 +18,8 @@
 
 ```powershell
 pnpm install
-pnpm build:backend      # 编译 C++ 后端
+pnpm build:backend      # 编译 C++ 后端（Windows，调用 build.bat）
+bash cpp_backend/build.sh  # 编译 C++ 后端（Linux，产物无 .exe 后缀）
 pnpm dev                # 开发（vite + electron）
 pnpm build              # 构建安装包
 pnpm exec vue-tsc --noEmit
