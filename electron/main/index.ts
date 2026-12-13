@@ -2,6 +2,7 @@ import { app, BrowserWindow, shell, ipcMain, dialog } from 'electron'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { appendFileSync } from 'node:fs'
 import os from 'node:os'
 import { showNotification } from './notify'
 import { type NotifyOption, type Config } from '../../type'
@@ -116,7 +117,19 @@ function quitApp() {
 }
 
 app.whenReady().then(()=>{
-  console.log(`[shinkuro] 进程完整性级别: ${integrityLevel()}`)
+  const level = integrityLevel()
+  console.log(`[shinkuro] 进程完整性级别: ${level}`)
+  // GUI 子系统程序在 PowerShell 里不回显 console，落一行到 userData 方便排查
+  try {
+    const dir = app.getPath('userData')
+    appendFileSync(
+      path.join(dir, 'startup.log'),
+      `${new Date().toISOString()} integrity=${level} execPath=${process.execPath}\r\n`,
+      'utf8'
+    )
+  } catch {
+    /* 日志失败不影响启动 */
+  }
   if (isLowIntegrity()) {
     console.warn('[shinkuro] 低完整性环境：系统保存/打开对话框会拒绝桌面、文档等目录，请从普通 PowerShell 启动 pnpm dev')
   }
