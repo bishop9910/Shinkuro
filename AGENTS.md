@@ -29,7 +29,7 @@ pnpm exec vue-tsc --noEmit
 - **只 commit，不 push**。git push 由用户本人执行。
 - 包管理器是 **pnpm 12**。pnpm 只读 `pnpm-workspace.yaml` 中的 `allowBuilds` / `overrides` / `onlyBuiltDependencies`，**不再读 `package.json` 里的 `pnpm` 字段**；依赖的 install/postinstall 脚本需在 `allowBuilds` 里放行，否则报 `ERR_PNPM_IGNORED_BUILDS`。
 - **重编 C++ 后端前必须先杀掉 `electron.exe` 与 `vault_backend.exe`**，否则链接阶段报 `Permission denied`（exe 被占用）。
-- 文档成对维护：`README.md` ↔ `README.en.md`，`cpp_backend/README.md` ↔ `cpp_backend/README.en.md`。改一边必须同步另一边。
+- 文档成对维护：`README.md` ↔ `README.en.md`，`cpp_backend/README.md` ↔ `cpp_backend/README.en.md`，`AGENTS.md` ↔ `AGENTS.en.md`。改一边必须同步另一边。
 - 开发态临时解密文件落在 userData 下的 `vault-temp/`（见 `.dev-user-data/vault-temp`），选择顺序为 `%TEMP%\shinkuro-vault` → `%LOCALAPPDATA%\Shinkuro\vault-temp` → `<vault 所在目录>\.shinkuro-temp`。
 
 ## 4. Windows 完整性级别（Low Mandatory Level）排障
