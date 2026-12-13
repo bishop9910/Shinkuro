@@ -20,6 +20,7 @@ A local encrypted vault: files are stored with **AES-256-GCM**, the UI handles i
 - **Grow / shrink**: adding files appends encrypted blocks and grows the container; deleting files rewrites the container and packs the remaining data so it really gets smaller.
 - **Wipe on close**: on lock, window close or exit, keys / index / temporary plaintext are wiped from memory and disk.
 - **Light / dark theme**: persisted to `config.json` in the user-data directory.
+- **Palette × mode**: three palettes — Steel, Rose and Celadon — each with free light / dark pairing, previewed live in Settings and persisted.
 - **Chinese paths / file names**: full support for Chinese directories and Chinese file names.
 
 ## 🧰 Tech stack
@@ -108,7 +109,8 @@ pnpm dev
 4. **Search**: type in the box above the list to filter files; `Ctrl+F` focuses it, `Esc` clears it.
 5. **Open / extract files**: double-click a file name to open it with the system program, or click "Extract" to save it elsewhere.
 6. **Change password**: click "Change Password", then enter the current and the new password.
-7. **Lock**: click "Lock" or simply close the window; sensitive data is wiped immediately.
+7. **Switch palette**: open Settings → "面板" (Palette) and pick Steel, Rose or Celadon, then flip "明暗" (light / dark). The change applies instantly and is written to `config.json`.
+8. **Lock**: click "Lock" or simply close the window; sensitive data is wiped immediately.
 
 ## 📦 Packaging
 

@@ -31,6 +31,7 @@ pnpm exec vue-tsc --noEmit
 - **Kill `electron.exe` and `vault_backend.exe` before rebuilding the C++ backend**, otherwise the link step fails with `Permission denied` (the exe is in use).
 - Documentation is maintained in pairs: `README.md` ↔ `README.en.md`, `cpp_backend/README.md` ↔ `cpp_backend/README.en.md`, `AGENTS.md` ↔ `AGENTS.en.md`. Changing one side requires syncing the other.
 - Development transient decrypted files live in `vault-temp/` under userData (see `.dev-user-data/vault-temp`); the fallback order is `%TEMP%\shinkuro-vault` → `%LOCALAPPDATA%\Shinkuro\vault-temp` → `<vault directory>\.shinkuro-temp`.
+- Appearance is two-dimensional: `theme` (`light` / `dark`) × `palette` (`steel` / `rose` / `celadon`), both persisted in `config.json`. Tokens live in the `html:not(.dark)[data-palette=...]` and `html.dark[data-palette=...]` blocks of `src/assets/style/base.css`; `applyTheme(theme, palette)` flips both `html.dark` and `data-palette`. **Change colours through those tokens only — do not hard-code colours inside components** (the palette swatches in Settings are the exception).
 
 ## 4. Windows integrity level (Low Mandatory Level) troubleshooting
 

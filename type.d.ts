@@ -1,5 +1,10 @@
+export type Theme = "light" | "dark";
+export type Palette = "steel" | "rose" | "celadon";
+
 export type Config = {
-  theme: "light" | "dark";
+  theme: Theme;
+  /** Colour palette applied on top of light/dark. */
+  palette?: Palette;
   /** Minutes of inactivity before the open vault locks itself. 0 disables it. */
   idleLockMinutes?: number;
 }

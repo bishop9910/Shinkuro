@@ -4,6 +4,7 @@ import { type Config } from '../../type'
 
 const OriginConfig: Config = {
   theme: "light",
+  palette: "steel",
   idleLockMinutes: 20,
 };
 

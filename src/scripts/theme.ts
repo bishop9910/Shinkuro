@@ -1,6 +1,18 @@
-export type Theme = 'light' | 'dark'
+import type { Palette, Theme } from '../../type'
 
-// 切换 <html> 上的 .dark 类，驱动 Tailwind 与 Element Plus 的暗色主题
-export function applyTheme(theme: Theme): void {
-  document.documentElement.classList.toggle('dark', theme === 'dark')
+const PALETTES: Palette[] = ['steel', 'rose', 'celadon']
+
+export function normalizePalette(value: unknown): Palette {
+  return PALETTES.includes(value as Palette) ? (value as Palette) : 'steel'
+}
+
+export function normalizeTheme(value: unknown): Theme {
+  return value === 'dark' ? 'dark' : 'light'
+}
+
+/** Switches <html> between paper/steel modes and applies the colour palette. */
+export function applyTheme(theme: Theme, palette: Palette = 'steel'): void {
+  const root = document.documentElement
+  root.classList.toggle('dark', normalizeTheme(theme) === 'dark')
+  root.dataset.palette = normalizePalette(palette)
 }
