@@ -52,10 +52,10 @@ function ensureBackend(): ChildProcessWithoutNullStreams {
   proc = spawn(bin, [], {
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
-    // Prefer a temp dir under the app's own data folder: some Windows setups
-    // deny child processes (AV / policy / sandboxed shells) the right to create
-    // directories under %TEMP%, which surfaced as "无法写入文件" on every open.
-    env: { ...process.env, SHINKURO_TEMP_DIR: path.join(app.getPath('userData'), 'vault-temp') },
+    // The backend picks the first usable temp root itself: %TEMP%\shinkuro-vault,
+    // then %LOCALAPPDATA%\Shinkuro\vault-temp, then a folder next to the vault.
+    // SHINKURO_TEMP_DIR (if the user sets it) still overrides everything.
+    env: process.env,
   })
   stdoutBuf = ''
   stderrBuf = ''
