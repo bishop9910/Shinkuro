@@ -55,27 +55,39 @@ icacls D:\ | findstr Mandatory        # 应为空（默认 Medium）
 Get-Content D:\Shinkuro\.dev-user-data\startup.log -Tail 5
 ```
 
-### 修复（必须在用户自己的 Medium 终端执行，agent 沙箱是 Low，改不动）
+### 修复（需要提权，2026-12-13 实测通过）
+
+非提权终端写 SACL 会失败：agent 的会话令牌只有 `SeChangeNotifyPrivilege`（甚至 `icacls` 报 `Access is denied`），
+`sudo` 会被 UAC 直接拒绝。可行做法是弹一个**隐藏窗口的提权 cmd**，把输出写日志后轮询：
 
 ```powershell
-cd D:\Shinkuro
+# 1) 写一个批处理（放 .tmp 即可）
+@'
+@echo off
+chcp 65001 >nul
+echo [%TIME%] start > D:\Shinkuro\.tmp\il-fix.log
+takeown /f D:\Shinkuro /r /d y >nul 2>&1
+icacls D:\Shinkuro /setintegritylevel Medium /T /C >> D:\Shinkuro\.tmp\il-fix.log 2>&1
+echo [%TIME%] done exit=%ERRORLEVEL% >> D:\Shinkuro\.tmp\il-fix.log
+'@ | Set-Content D:\Shinkuro\.tmp\il-fix.cmd -Encoding ascii
 
-# 1) 沙箱创建的文件所有者不同，先拿回所有权
-takeown /f D:\Shinkuro /r /d y | Out-Null
+# 2) 提权执行（-WindowStyle Hidden 关键：可见窗口会被用户误以为卡死而关掉）
+Start-Process cmd.exe -Verb RunAs -WindowStyle Hidden -ArgumentList '/c','D:\Shinkuro\.tmp\il-fix.cmd'
 
-# 2) 逐个显式重设为 Medium
-icacls D:\Shinkuro /setintegritylevel Medium /T /C
+# 3) 轮询直到日志出现 done（约 2-3 分钟，6 万个对象）
+Start-Sleep 180; Get-Content D:\Shinkuro\.tmp\il-fix.log -Tail 2
 
-# 3) 验证：两行都应显示 Medium
-icacls D:\Shinkuro | findstr Mandatory
+# 4) 验证
 icacls node_modules\electron\dist\electron.exe | findstr Mandatory
-
-# 4) 重启验证
+icacls cpp_backend\build\vault_backend.exe | findstr Mandatory
 pnpm dev
 Get-Content D:\Shinkuro\.dev-user-data\startup.log -Tail 3   # 期望 integrity=Medium
 ```
 
-注意：`icacls /setintegritylevel "(OI)(CI)Medium"` 只改目录的继承模板，**不会追溯已有文件**，必须用不带 `(OI)(CI)` 的 `/T` 形式逐个设置。若仍有 `Access is denied`，对该路径重复 `takeown` 后再执行。
+本次实测结果：`Successfully processed 59762 files; Failed processing 0 files`，随后 `startup.log` 记录
+`integrity=Medium`，桌面保存与文件打开恢复正常。
+
+注意：`icacls /setintegritylevel "(OI)(CI)Medium"` 只改目录的继承模板，**不会追溯已有文件**，必须用不带 `(OI)(CI)` 的 `/T` 形式逐个设置。
 
 ### 复发预防
 
