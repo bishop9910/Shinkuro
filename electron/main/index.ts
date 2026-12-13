@@ -11,6 +11,7 @@ import { getConfig, writeConfig } from './config'
 import { checkTheme } from './theme'
 import { registerVaultIpc, lockVault, shutdownBackend } from './vault'
 import { registerAutoLock, registerAutoLockIpc, stopAutoLock } from './autolock'
+import { integrityLevel, isLowIntegrity } from './integrity'
 
 
 // const require = createRequire(import.meta.url)
@@ -115,6 +116,10 @@ function quitApp() {
 }
 
 app.whenReady().then(()=>{
+  console.log(`[shinkuro] 进程完整性级别: ${integrityLevel()}`)
+  if (isLowIntegrity()) {
+    console.warn('[shinkuro] 低完整性环境：系统保存/打开对话框会拒绝桌面、文档等目录，请从普通 PowerShell 启动 pnpm dev')
+  }
   registerAutoLock(lockVault);
   registerAutoLockIpc();
   registerVaultIpc();
@@ -170,6 +175,11 @@ ipcMain.handle('get-version', _ => {
 ipcMain.handle('get-app-name', _ => {
   return app.getName()
 })
+
+ipcMain.handle('get-env', () => ({
+  integrity: integrityLevel(),
+  lowIntegrity: isLowIntegrity(),
+}))
 
 ipcMain.handle('open-win', (_, arg) => {
   const childWindow = new BrowserWindow({

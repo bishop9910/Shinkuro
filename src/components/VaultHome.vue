@@ -4,6 +4,7 @@ import GfDialog from './ui/GfDialog.vue'
 import GfIcon from './ui/GfIcon.vue'
 import SettingsDialog from './SettingsDialog.vue'
 import { createVault, openVault, pickOpen, pickSave } from '../scripts/ipc/vault'
+import { GetEnv } from '../scripts/ipc/env'
 import { GetVersion } from '../scripts/ipc/info'
 import type { Config } from '../../type'
 
@@ -15,6 +16,7 @@ const mode = ref<Mode>('create')
 const dialogOpen = ref(false)
 const settingsOpen = ref(false)
 const version = ref('')
+const lowIntegrity = ref(false)
 const busy = ref(false)
 const form = reactive({ path: '', password: '', confirm: '' })
 const error = ref('')
@@ -52,6 +54,11 @@ function numeralPos(angle: number): { x: number; y: number } {
 
 onMounted(async () => {
   version.value = await GetVersion()
+  try {
+    lowIntegrity.value = (await GetEnv()).lowIntegrity
+  } catch {
+    /* 旧主进程没有 get-env，忽略 */
+  }
 })
 
 function reset(): void {
@@ -124,6 +131,11 @@ async function submit(): Promise<void> {
             设置
           </button>
         </header>
+
+        <p v-if="lowIntegrity" class="low-il">
+          当前进程运行在低权限沙箱里，系统的保存/打开对话框会拒绝桌面等目录。
+          请改用普通 PowerShell 启动 <span class="mono">pnpm dev</span>。
+        </p>
 
         <div class="dial-row">
           <div class="dial" aria-hidden="true">
@@ -322,6 +334,19 @@ async function submit(): Promise<void> {
 
 .brand__settings {
   margin-left: auto;
+}
+
+.low-il {
+  margin: var(--space-4) 0 0;
+  padding: 8px 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--brass) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--brass) 40%, var(--line));
+  border-left: 2px solid var(--brass);
+  border-radius: var(--r-1);
+  max-width: 620px;
 }
 
 /* ---------- dial + intro ---------- */
