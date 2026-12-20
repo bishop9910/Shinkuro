@@ -28,7 +28,7 @@ async function test() {
   fs.writeFileSync(preload, compile('electron/preload/index.ts'))
   const backend = require(path.join(temp, 'vault.js'))
   backend.registerVaultIpc()
-  const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, preload } })
+  const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, backgroundThrottling: false, preload } })
   try {
     await win.loadURL('about:blank')
     const api = compile('src/scripts/ipc/vault.ts', ts.ModuleKind.ESNext)
@@ -49,6 +49,9 @@ async function test() {
     })()`)
     assert.deepEqual(result, [2, true, false])
     console.log('Electron directory IPC PASS')
+    if (process.argv.includes('--browser')) {
+      await require('./vault-browser.cjs')(win, root, temp)
+    }
   } finally {
     backend.shutdownBackend()
     win.destroy()

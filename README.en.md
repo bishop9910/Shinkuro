@@ -4,16 +4,16 @@ A local encrypted vault: files are stored with **AES-256-GCM**, the UI handles i
 
 > One vault = one `.vault` encrypted container + one `.vault.idx` encrypted index. The two are tightly bound and neither is usable without the other.
 
-**Upgrade notice** On first successful open, V1 and V2 indexes automatically migrate to V3. Older applications cannot read V3. Back up both files together before upgrading. The [directory RPC](cpp_backend/README.en.md#directory-api) and Electron bridge support directory management, recursive imports and exports, and search. The current UI manages files in the root directory.
+**Upgrade notice** On first successful open, V1 and V2 indexes automatically migrate to V3. Older applications cannot read V3. Back up both files together before upgrading. The [directory RPC](cpp_backend/README.en.md#directory-api) and Electron bridge support directory management, recursive imports and exports, and search. The browser supports nested folders, breadcrumbs and batch operations.
 
 ## ✨ Features
 
 - **Create / open a vault**: `.vault` (encrypted container) and `.vault.idx` (encrypted index) are generated as a pair and bound to each other.
-- **Browse files**: name, size and modification time at a glance.
+- **Browse files** with a lazy folder tree. Double-click a folder, jump through breadcrumbs, or press `Alt+Up` to go up one level. Sort by name, size or modification time with folders first.
 - **Search**: filter the list by file name as you type (case-insensitive; `Ctrl+F` focuses the box, `Esc` clears it) and matched characters are highlighted in the name.
 - **File type badges**: common extensions get a small `PDF` / `IMG` / `XLS` / `ZIP` style plate; anything unrecognised is labelled `UNK` (unknown file).
 - **Drag & drop**: drop files onto the window to encrypt and store them, several at a time.
-- **Batch actions**: select multiple files, then extract them into one directory or delete them together.
+- **Batch actions** use checkboxes or Shift selection. Right-click for properties, moving, export and deletion. Folder exports preserve hierarchy and empty folders. Batch exports stop on existing targets without overwriting. Folder deletion includes all descendants.
 - **Idle auto-lock**: choose the idle timeout in settings (20 minutes by default, can be turned off); when it fires the keys are wiped and the password is required again.
 - **Double-click to open**: decrypts the file to the system temp directory and opens it with the default program (prefers `<userData>/vault-temp` and grants the "All application packages" ACEs, so packaged apps such as Photos and Media Player can open it too).
 - **Extract files**: decrypt and export any file to a location you choose (Save As).
@@ -120,7 +120,7 @@ pnpm dev
 1. **Create a vault**: click "Create Vault" on the home page → choose a location → set a password.
 2. **Open a vault**: click "Open Vault" on the home page → choose a `.vault` file → enter the password.
 3. **Add files**: after opening, click "Add Files" (multi-select is supported). The app automatically refuses to add the vault itself (`.vault` / `.vault.idx`).
-4. **Search**: type in the box above the list to filter files; `Ctrl+F` focuses it, `Esc` clears it.
+4. **Search and organize** with `Ctrl+F` in the current folder or across the vault. Click a result path to open its parent. Press `Esc` to clear search, `Ctrl+Shift+N` to create a folder and `F2` to rename. Move items with `Ctrl+X` and `Ctrl+V` or drag them onto a folder.
 5. **Open / extract files**: double-click a file name to open it with the system program, or click "Extract" to save it elsewhere.
 6. **Change password**: click "Change Password", then enter the current and the new password.
 7. **Switch palette**: open Settings → "面板" (Palette) and pick Steel, Rose or Celadon, then flip "明暗" (light / dark). The change applies instantly and is written to `config.json`.

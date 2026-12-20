@@ -27,6 +27,7 @@ const pending = new Map<number, Pending>()
 let stdoutBuf = ''
 let stderrBuf = ''
 let shuttingDown = false
+let activePath = ''
 
 function backendBinary(): string {
   const exe = process.platform === 'win32' ? 'vault_backend.exe' : 'vault_backend'
@@ -113,6 +114,7 @@ function ensureBackend(): ChildProcessWithoutNullStreams {
     proc = null
   })
   proc.on('exit', (code) => {
+    activePath = ''
     proc = null
     if (pending.size) {
       failAll(
@@ -200,7 +202,8 @@ export function registerVaultIpc() {
 
   ipcMain.handle('vault:isOpen', async () => {
     try {
-      return ok(await request<OpenState>('is_open'))
+      const state = await request<OpenState>('is_open')
+      return ok(state.open ? { ...state, path: activePath } : state)
     } catch (e) {
       return fail(e)
     }
@@ -235,6 +238,7 @@ export function registerVaultIpc() {
   ipcMain.handle('vault:create', async (_e, arg: { path: string; password: string }) => {
     try {
       const result = await request('create', arg)
+      activePath = arg.path
       vaultOpened()
       return ok(result)
     } catch (e) {
@@ -245,6 +249,7 @@ export function registerVaultIpc() {
   ipcMain.handle('vault:open', async (_e, arg: { path: string; password: string }) => {
     try {
       const result = await request('open', arg)
+      activePath = arg.path
       vaultOpened()
       return ok(result)
     } catch (e) {
@@ -388,6 +393,7 @@ export async function lockVault() {
       /* best effort */
     }
   }
+  activePath = ''
   vaultClosed()
 }
 

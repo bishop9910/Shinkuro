@@ -24,6 +24,7 @@ onMounted(async () => {
 
   try {
     const state = await isOpen()
+    vaultPath.value = state.path ?? ''
     vaultOpen.value = state.open
   } catch {
     vaultOpen.value = false

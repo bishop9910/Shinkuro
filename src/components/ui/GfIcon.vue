@@ -18,6 +18,7 @@ type IconName =
   | 'shield'
   | 'chevron'
   | 'search'
+  | 'up' | 'more' | 'newFolder' | 'cut' | 'rename' | 'move' | 'paste' | 'info'
 
 withDefaults(
   defineProps<{
@@ -48,6 +49,14 @@ const paths: Record<IconName, string> = {
   gauge: 'M4 17a8 8 0 1 1 16 0M12 13l4-3.5',
   shield: 'M12 3.5l7 2.8v6c0 4.3-3 7.2-7 8.2-4-1-7-3.9-7-8.2v-6z',
   chevron: 'M9 6l6 6-6 6',
+  up: 'M12 20V4m-7 7 7-7 7 7',
+  more: 'M5 12h.1M12 12h.1M19 12h.1',
+  newFolder: 'M3 6h6l2 2h10v11H3zM12 11v5M9.5 13.5h5',
+  cut: 'M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM8 8l12 12M8 16 20 4',
+  rename: 'M4 16 16 4l4 4L8 20H4zM13 7l4 4',
+  move: 'M3 6h6l2 2h10v11H3zM8 13.5h8M13 10.5l3 3-3 3',
+  paste: 'M9 5H5v16h14V5h-4M9 3h6v4H9zM9 12h6M9 16h4',
+  info: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5M12 8h.1',
   search: 'M10.5 4.5a6 6 0 1 0 0 12a6 6 0 1 0 0-12M15 15l4.5 4.5',
 }
 </script>

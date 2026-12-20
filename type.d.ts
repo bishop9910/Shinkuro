@@ -55,6 +55,7 @@ export type VaultList = {
 
 export type OpenState = {
   open: boolean;
+  path?: string;
 }
 
 export type AddFilesResult = {
