@@ -4,7 +4,7 @@ A local encrypted vault: files are stored with **AES-256-GCM**, the UI handles i
 
 > One vault = one `.vault` encrypted container + one `.vault.idx` encrypted index. The two are tightly bound and neither is usable without the other.
 
-**Upgrade notice** On first successful open, V1 and V2 indexes automatically migrate to V3. Older applications cannot read V3. Back up both files together before upgrading. The engine supports directory indexes. The current UI manages files in the root directory.
+**Upgrade notice** On first successful open, V1 and V2 indexes automatically migrate to V3. Older applications cannot read V3. Back up both files together before upgrading. The [directory RPC](cpp_backend/README.en.md#directory-api) and Electron bridge support directory management, recursive imports and exports, and search. The current UI manages files in the root directory.
 
 ## ✨ Features
 

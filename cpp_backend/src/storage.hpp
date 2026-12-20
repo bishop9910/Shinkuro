@@ -20,7 +20,15 @@ struct VaultError : std::runtime_error {
   VaultError(std::string c, const std::string& msg) : std::runtime_error(msg), code(std::move(c)) {}
 };
 
+#ifdef SHINKURO_TEST_FAULTS
+inline int fail_after_writes = -1;
+#endif
+
 inline void write_bytes(FILE* f, const void* data, size_t n) {
+#ifdef SHINKURO_TEST_FAULTS
+  if (fail_after_writes >= 0 && fail_after_writes-- == 0)
+    throw VaultError("IO_ERROR", "模拟磁盘空间不足");
+#endif
   if (n && (std::fwrite(data, 1, n, f) != n || std::ferror(f)))
     throw VaultError("IO_ERROR", "写入失败，请检查磁盘空间");
 }

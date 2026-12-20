@@ -94,7 +94,38 @@ The index file is a sequence of **fixed-size pages**, one page per tree node, ea
 - The node tree uses big-endian 64-bit node IDs. Values contain size, offset, mtime, 16-byte file_id, seq, parent, a one-byte type and a UTF-8 name. Directories have zeroed content fields. The implicit root has ID 1.
 - The directory tree maps a big-endian parent ID followed by name bytes to a big-endian node ID. A parent range scan lists direct children. Names are byte-unique within each directory. The free tree remains ordered by offset.
 - Each superblock stores eight little-endian 64-bit integers in order, `seq, root_nodes, root_free, next_page, node_count, root_entries, generation, next_node`. All three trees commit together. Sync copy-on-write pages first, then write and sync the inactive superblock. Open selects the authenticated slot with the highest sequence number.
-- V1 JSON and V2 paged indexes migrate on first successful open. Existing files go into the root. The engine reopens the temporary V3 index and compares nodes and free ranges before replacing the old index. Back up both files before upgrading. Older apps cannot read V3. Migration itself leaves content blocks untouched. The existing RPC addresses root files only.
+- V1 JSON and V2 paged indexes migrate on first successful open. Existing files go into the root. The engine reopens the temporary V3 index and compares nodes and free ranges before replacing the old index. Back up both files before upgrading. Older apps cannot read V3. Migration itself leaves content blocks untouched. Parameterless `list` and name-based requests still address root files only.
+
+## Directory API
+
+Use decimal node ID strings inside `params`, starting at root `"1"`. The outer request ID remains numeric. Names are case-sensitive UTF-8 bytes. Maximum depth is 128. Creation and renaming use Windows filename restrictions.
+
+| Method | Parameters | Result |
+|---|---|---|
+| `list` | parent | entries and storage metrics |
+| `mkdir` / `rename` | parent or id, plus name | node |
+| `move` | id or ids, plus parent | node or array |
+| `stat` / `get_path` | id | metadata with descendant count and total size, or path from root |
+| `search` | parent, query, recursive | matching entries including path, ASCII case-insensitive |
+| `import_paths` / `import_directory` | parent, plus paths or src | added top-level nodes and total count |
+| `extract` / `extract_to` | id, plus dest for the latter | temporary or saved file path |
+| `export_nodes` / `extract_directory` | ids or id, plus dest | destination directory and export count |
+| `delete` | id or ids, recursive defaults to false | deleted, freed |
+| `index_stats` | none | height, reachable pages, cache and commit counters |
+
+Batch imports, moves and deletes each use one commit. Nonempty directories require `recursive: true` or deletion returns `NOT_EMPTY`. Imports reject junctions, symlinks and the active vault. Batch exports refuse existing targets and attempt to clean up new items on failure. The cache retains up to 256 committed pages plus pending transaction pages. Counters reset on index reopen.
+
+## Windows regression tests
+
+Run from the repository root after closing development instances. The fault flag is only for the standalone test executable.
+
+```powershell
+pnpm build:backend
+node cpp_backend/tests/test_storage.mjs
+g++ -DSHINKURO_TEST_FAULTS -static -std=c++17 -O2 -Icpp_backend/src cpp_backend/tests/test_migration.cpp cpp_backend/src/vault.cpp cpp_backend/src/directory.cpp cpp_backend/src/index.cpp cpp_backend/src/crypto.cpp -o cpp_backend/build/test_migration.exe -lcrypto -lws2_32 -lcrypt32 -ladvapi32
+cpp_backend/build/test_migration.exe
+pnpm exec electron electron/tests/vault-ipc.cjs
+```
 
 ## Atomicity and crash recovery
 

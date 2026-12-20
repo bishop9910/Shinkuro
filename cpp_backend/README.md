@@ -96,7 +96,38 @@ chunk_key  = HKDF-SHA256(master_key, "SKchnkv1", pair_token, 32B)
 - 节点树按大端 64 位节点 ID 排序。值依次存储 size、offset、mtime、16 字节 file_id、seq、parent、1 字节类型和 UTF-8 名称。目录的内容字段为零。根目录隐式存在，ID 为 1。
 - 目录项树用大端父目录 ID 拼接名称作为键，值是大端节点 ID。按父 ID 范围扫描得到直接子项。同一目录内按名称字节判重。空洞树仍按偏移排序。
 - 超级块依次存储八个小端 64 位整数 `seq, root_nodes, root_free, next_page, node_count, root_entries, generation, next_node`。三棵树共用一次提交。先同步写时复制的新页，再写入并同步备用超级块。打开时选取认证成功且序号最大的槽。
-- 首次成功打开 V1 JSON 或 V2 分页索引时，将原文件放入根目录。临时 V3 索引经重新打开、比对节点和空洞后才替换原索引。旧应用无法读取 V3，升级前请成对备份。迁移本身不改写内容块。原 RPC 只访问根目录文件。
+- 首次成功打开 V1 JSON 或 V2 分页索引时，将原文件放入根目录。临时 V3 索引经重新打开、比对节点和空洞后才替换原索引。旧应用无法读取 V3，升级前请成对备份。迁移本身不改写内容块。无参数 `list` 与按名调用仍只访问根目录文件。
+
+## 目录接口
+
+请求的 `params` 中，节点 ID 用十进制字符串表示，根为 `"1"`。外层请求编号仍为数字。目录项按 UTF-8 字节区分大小写，层级上限 128。新建和重命名采用 Windows 文件名限制。
+
+| 方法 | 参数 | 返回 |
+|---|---|---|
+| `list` | parent | entries、容量统计 |
+| `mkdir` / `rename` | parent 或 id，另传 name | 节点 |
+| `move` | id 或 ids，另传 parent | 节点或数组 |
+| `stat` / `get_path` | id | 含后代数和总大小的属性，或从根开始的路径数组 |
+| `search` | parent、query、recursive | 带 path 的匹配项，ASCII 字母忽略大小写 |
+| `import_paths` / `import_directory` | parent，另传 paths 或 src | added 顶层节点、count 总数 |
+| `extract` / `extract_to` | id，后者另传 dest | 临时文件或另存路径 |
+| `export_nodes` / `extract_directory` | ids 或 id，另传 dest | 目标目录和导出数 |
+| `delete` | id 或 ids，recursive 默认 false | deleted、freed |
+| `index_stats` | 无 | 树高、有效页、缓存及提交计数 |
+
+批量导入、移动和删除各自提交一次。非空目录删除需显式传 `recursive: true`，否则返回 `NOT_EMPTY`。导入拒绝目录联接、符号链接和当前保险柜。批量导出不会覆盖同名目标，失败时尽量移除本次创建的项目。缓存最多保留 256 个已提交页，事务中尚未提交的页单独保留。索引重新打开后计数清零。
+
+## Windows 回归
+
+从仓库根目录运行，先退出开发实例。故障开关只用于独立测试程序。
+
+```powershell
+pnpm build:backend
+node cpp_backend/tests/test_storage.mjs
+g++ -DSHINKURO_TEST_FAULTS -static -std=c++17 -O2 -Icpp_backend/src cpp_backend/tests/test_migration.cpp cpp_backend/src/vault.cpp cpp_backend/src/directory.cpp cpp_backend/src/index.cpp cpp_backend/src/crypto.cpp -o cpp_backend/build/test_migration.exe -lcrypto -lws2_32 -lcrypt32 -ladvapi32
+cpp_backend/build/test_migration.exe
+pnpm exec electron electron/tests/vault-ipc.cjs
+```
 
 ## 原子性与崩溃恢复
 

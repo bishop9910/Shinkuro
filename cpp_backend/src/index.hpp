@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <list>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -84,6 +85,13 @@ public:
   NodeID next_node() const { return next_node_; }
   void insert_node(FileEntry& e);
   bool erase_node(NodeID id);
+  void relocate(NodeID id, NodeID parent, const std::string& name);
+  void update_free(const std::vector<FreeRange>& before, const std::vector<FreeRange>& after);
+  struct Stats {
+    uint64_t hits = 0, misses = 0, writes = 0, commits = 0;
+    size_t cached = 0, height = 0;
+  };
+  Stats stats() const;
   std::optional<FileEntry> find_node(NodeID id) const;
   std::optional<FileEntry> lookup(NodeID parent, const std::string& name) const;
   void iterate_children(NodeID parent, const std::function<void(const FileEntry&)>& cb) const;
@@ -154,7 +162,15 @@ private:
   uint32_t version_ = 3;
   uint64_t generation_ = 0;
 
+  static constexpr size_t CACHE_LIMIT = 256;
+  mutable Stats counters_;
+  mutable std::list<uint64_t> lru_;
+  mutable std::unordered_map<uint64_t, std::list<uint64_t>::iterator> positions_;
   mutable std::unordered_map<uint64_t, Page> cache_;
+  void touch(uint64_t id) const;
+  uint64_t replace_page(uint64_t id, const Page& p);
+  void balance(Page& parent, size_t index);
+  uint64_t erase_key(uint64_t root, const Bytes& key);
   std::unordered_set<uint64_t> dirty_;  // slot ids allocated since last commit
 
   // ---- page/disk helpers ----

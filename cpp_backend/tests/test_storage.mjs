@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync, rmSync, renameSync, existsSync, readdirSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, symlinkSync, readFileSync, writeFileSync, rmSync, renameSync, existsSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -70,6 +70,64 @@ try {
   assert.equal(readFileSync(dest, 'utf8'), 'keep me')
   assert(!readdirSync(dir).some(file => file.endsWith('.tmp')))
   console.log('Failed export preserves destination PASS')
+
+  const tree = join(dir, '归档')
+  const output = join(dir, 'exports')
+  for (const folder of [tree, output, join(tree, 'empty')]) mkdirSync(folder)
+  writeFileSync(join(tree, 'a.txt'), 'other')
+  writeFileSync(path, previous[0])
+  const root = { parent: '1' }
+  const [, folder, imported, listing, hits] = run(open,
+    ['mkdir', { ...root, name: 'docs' }],
+    ['import_directory', { parent: '1', src: tree }], ['list', root],
+    ['search', { ...root, recursive: true, query: 'A.TxT' }])
+  const archive = imported.added[0].id
+  const child = hits.find(item => item.parent === archive)
+  assert.equal(hits.length, 2)
+  assert.equal(listing.entries.length, 5)
+  assert.equal(child.path.length, 3)
+  const beforeMove = readFileSync(path)
+  const move = ['move', { id: archive, parent: folder.id }]
+  const [, , , , , chain, stat] = run(open, move,
+    ['rename', { id: child.id, name: 'note.txt' }],
+    ['move', { id: folder.id, parent: archive }, 'INVALID'],
+    ['delete', { id: archive }, 'NOT_EMPTY'],
+    ['get_path', { id: child.id }], ['stat', { id: archive }])
+  assert.deepEqual(chain.map(e => e.name), ['', 'docs', '归档', 'note.txt'])
+  assert.equal(stat.total_size, 5)
+  assert.equal(stat.descendants, 2)
+  assert.deepEqual(readFileSync(path), beforeMove)
+  const exportTree = ['export_nodes', { ids: [archive, child.id], dest: output }]
+  const [, , , , , , , , , entries] = run(open,
+    ['mkdir', { ...root, name: '..' }, 'INVALID'],
+    ['rename', { id: archive, name: 'CON' }, 'INVALID'],
+    ['delete', { id: '1', recursive: true }, 'INVALID'],
+    ['import_paths', { ...root, paths: [join(dir, 'b.txt'), join(dir, 'a.txt')] }, 'EXISTS'],
+    ['compact'], ['change_password', { old_password: 'new', new_password: 'final' }],
+    exportTree, [...exportTree, 'EXISTS'], ['list', root])
+  assert(!entries.entries.some(e => e.name === 'b.txt'))
+  assert.equal(readFileSync(join(output, '归档', 'note.txt'), 'utf8'), 'other')
+  assert.deepEqual(readdirSync(join(output, '归档', 'empty')), [])
+  const final = ['open', { path, password: 'final' }]
+  const [, deleted] = run(final, ['delete', { ids: [folder.id, child.id], recursive: true }])
+  assert.equal(deleted.deleted, 4)
+  run(final, ['stat', { id: child.id }, 'NOT_FOUND'], ...kept.map(extract))
+  const [, first, second, dst] = run(final, ['mkdir', { ...root, name: 'one' }],
+    ['mkdir', { ...root, name: 'two' }], ['mkdir', { ...root, name: 'destination' }])
+  const ids = [first.id, second.id]
+  const batch = ['move', { ids, parent: dst.id }]
+  const [, conflict, , untouched] = run(final, ['mkdir', { parent: dst.id, name: 'two' }],
+    [...batch, 'EXISTS'], ['stat', { id: first.id }])
+  assert.equal(untouched.parent, '1')
+  const [, , moved, stats] = run(final, ['delete', { id: conflict.id }], batch,
+    ['index_stats'], ['lock'], ['list', root, 'NOT_OPEN'])
+  assert.deepEqual(moved.map(e => e.id), ids)
+  assert(stats.cached <= 256 && stats.pages >= stats.live_pages)
+  const link = join(dir, 'link')
+  symlinkSync(tree, link, 'junction')
+  run(final, ['import_directory', { ...root, src: link }, 'INVALID'],
+    ['import_paths', { ...root, paths: [path] }, 'INVALID'])
+  console.log('Directory operations, rollback, compaction and export PASS')
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }

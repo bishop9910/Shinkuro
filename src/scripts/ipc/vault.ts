@@ -1,4 +1,7 @@
-import type { AddFilesResult, OpenFileResult, OpenState, VaultList } from '../../../type'
+import type {
+  AddFilesResult, OpenFileResult, OpenState, VaultList, NodeId, VaultNode, VaultDirectory,
+  NodeStat, ImportResult, ExportResult, SearchHit, NodeQuery, IndexStats,
+} from '../../../type'
 
 export class VaultError extends Error {
   code: string
@@ -43,6 +46,28 @@ export function openVault(path: string, password: string): Promise<{ open: boole
 export function lockVault(): Promise<OpenState> {
   return call('vault:lock')
 }
+
+export const ROOT_ID: NodeId = '1'
+export const listDirectory = (parent = ROOT_ID) => call<VaultDirectory>('vault:listDirectory', parent)
+export const nodeStat = (id: NodeId) => call<NodeStat>('vault:nodeStat', id)
+export const nodePath = (id: NodeId) => call<VaultNode[]>('vault:nodePath', id)
+export const indexStats = () => call<IndexStats>('vault:indexStats')
+export const searchNodes = (query: NodeQuery) => call<SearchHit[]>('vault:searchNodes', query)
+export const mkdir = (parent: NodeId, name: string) => call<VaultNode>('vault:mkdir', { parent, name })
+export const renameNode = (id: NodeId, name: string) => call<VaultNode>('vault:renameNode', { id, name })
+export const moveNode = (id: NodeId, parent: NodeId) => call<VaultNode>('vault:moveNode', { id, parent })
+export const moveNodes = (ids: NodeId[], parent: NodeId) =>
+  call<VaultNode[]>('vault:moveNodes', { ids, parent })
+export const deleteNodes = (ids: NodeId[], recursive = false) =>
+  call<{ deleted: number; freed: number }>('vault:deleteNodes', { ids, recursive })
+export const importPaths = (parent: NodeId, paths: string[]) =>
+  call<ImportResult>('vault:importPaths', { parent, paths })
+export const pickImport = (parent: NodeId, directory = false) =>
+  call<ImportResult | null>('vault:pickImport', { parent, directory })
+export const exportNodes = (ids: NodeId[]) => call<ExportResult | null>('vault:exportNodes', ids)
+export const openNode = (id: NodeId) => call<OpenFileResult>('vault:openNode', id)
+export const saveNode = (id: NodeId) =>
+  call<{ path: string; name: string; size: number } | null>('vault:saveNode', id)
 
 export function listFiles(): Promise<VaultList> {
   return call('vault:list')

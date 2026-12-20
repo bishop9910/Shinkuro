@@ -440,6 +440,9 @@ void Index::close() {
   secure_zero(idx_key_);
   secure_zero(pair_token_);
   cache_.clear();
+  lru_.clear();
+  positions_.clear();
+  counters_ = {};
   dirty_.clear();
   open_ = false;
 }
@@ -461,6 +464,9 @@ void Index::reset_state() {
   next_node_ = legacy() ? ROOT_ID + 1 : sb_.next_node;
   generation_ = sb_.generation;
   cache_.clear();
+  lru_.clear();
+  positions_.clear();
+  counters_ = {};
   dirty_.clear();
 }
 
@@ -545,13 +551,57 @@ void Index::flush() { fsync_file(f_); }
 // Page cache / allocator
 // ---------------------------------------------------------------------------
 
+void Index::touch(uint64_t id) const {
+  auto it = positions_.find(id);
+  if (it != positions_.end()) {
+    lru_.splice(lru_.begin(), lru_, it->second);
+    return;
+  }
+  lru_.push_front(id);
+  positions_[id] = lru_.begin();
+  if (lru_.size() > CACHE_LIMIT) {
+    cache_.erase(lru_.back());
+    positions_.erase(lru_.back());
+    lru_.pop_back();
+  }
+}
+
+Index::Stats Index::stats() const {
+  Stats result = counters_;
+  result.cached = lru_.size();
+  for (auto root : {root_nodes_, root_entries_, root_free_}) {
+    size_t depth = 0;
+    while (root) {
+      auto p = get_page(root);
+      ++depth;
+      root = p.children.empty() ? 0 : p.children.front();
+    }
+    result.height = std::max(result.height, depth);
+  }
+  return result;
+}
+
 Index::Page Index::get_page(uint64_t id) const {
   if (!id || id >= next_page_) throw VaultError("CORRUPT", "索引页编号无效");
   auto it = cache_.find(id);
-  if (it != cache_.end()) return it->second;
+  if (it != cache_.end()) {
+    ++counters_.hits;
+    if (!dirty_.count(id)) touch(id);
+    return it->second;
+  }
+  ++counters_.misses;
   Page p = read_page_from_disk(id);
   cache_.emplace(id, p);
+  touch(id);
   return p;
+}
+
+// Working pages have no readers outside this transaction. Keep them pinned
+// and reuse their slots until publication. Committed pages stay immutable.
+uint64_t Index::replace_page(uint64_t id, const Page& p) {
+  if (!dirty_.count(id)) return new_page(p);
+  cache_.at(id) = p;
+  return id;
 }
 
 uint64_t Index::new_page(const Page& p) {
@@ -631,10 +681,10 @@ uint64_t Index::insert_rec(uint64_t id, const Bytes& key, const Bytes& value, bo
       up_key = right.kv[0].first;
       up_right = new_page(right);
       did_split = true;
-      return new_page(p);
+      return replace_page(id, p);
     }
     did_split = false;
-    return new_page(p);
+    return replace_page(id, p);
   }
 
   // internal node
@@ -665,10 +715,57 @@ uint64_t Index::insert_rec(uint64_t id, const Bytes& key, const Bytes& value, bo
     p.children.resize(mid + 1);
     up_right = new_page(right);
     did_split = true;
-    return new_page(p);
+    return replace_page(id, p);
   }
   did_split = false;
-  return new_page(p);
+  return replace_page(id, p);
+}
+
+// Keep separator changes local: an internal separator may be a long UTF-8 key.
+void Index::balance(Page& p, size_t i) {
+  if (p.children.size() < 2 || page_measure(get_page(p.children[i])) >= PAGE_SIZE / 3) return;
+  size_t a = i ? i - 1 : 0, b = a + 1;
+  Page left = get_page(p.children[a]), right = get_page(p.children[b]);
+  if (left.type != right.type) throw VaultError("CORRUPT", "索引层级不一致");
+  if (left.type == PageType::LEAF) {
+    left.kv.insert(left.kv.end(), right.kv.begin(), right.kv.end());
+    if (page_measure(left) > PAGE_SIZE) {
+      size_t total = page_measure(left), bytes = 5;
+      for (size_t mid = 1; mid < left.kv.size(); ++mid) {
+        auto& kv = left.kv[mid - 1];
+        bytes += 8 + kv.first.size() + kv.second.size();
+        if (bytes < total / 2) continue;
+        if (bytes > PAGE_SIZE || total - bytes + 5 > PAGE_SIZE ||
+            page_measure(p) - p.keys[a].size() + left.kv[mid].first.size() > PAGE_SIZE) return;
+        right.kv.assign(left.kv.begin() + mid, left.kv.end());
+        left.kv.resize(mid);
+        p.keys[a] = right.kv.front().first;
+        p.children[a] = replace_page(p.children[a], left);
+        p.children[b] = replace_page(p.children[b], right);
+        return;
+      }
+      return;
+    }
+  } else {
+    left.keys.push_back(p.keys[a]);
+    left.keys.insert(left.keys.end(), right.keys.begin(), right.keys.end());
+    left.children.insert(left.children.end(), right.children.begin(), right.children.end());
+    if (page_measure(left) > PAGE_SIZE) return;
+  }
+  p.children[a] = replace_page(p.children[a], left);
+  p.children.erase(p.children.begin() + b);
+  p.keys.erase(p.keys.begin() + a);
+}
+
+uint64_t Index::erase_key(uint64_t root, const Bytes& key) {
+  auto out = erase_rec(root, key);
+  if (!out.found) throw VaultError("CORRUPT", "索引键不存在");
+  for (;;) {
+    auto p = get_page(out.id);
+    if (p.type == PageType::LEAF) return p.kv.empty() ? 0 : out.id;
+    if (p.children.size() != 1) return out.id;
+    out.id = p.children.front();
+  }
 }
 
 Index::EraseOut Index::erase_rec(uint64_t id, const Bytes& key) {
@@ -681,14 +778,15 @@ Index::EraseOut Index::erase_rec(uint64_t id, const Bytes& key) {
                                });
     if (it == p.kv.end() || it->first != key) return {id, false};
     p.kv.erase(it);
-    return {new_page(p), true};
+    return {replace_page(id, p), true};
   }
   size_t idx = static_cast<size_t>(std::upper_bound(p.keys.begin(), p.keys.end(), key) -
                                    p.keys.begin());
   EraseOut c = erase_rec(p.children[idx], key);
   if (!c.found) return {id, false};
   p.children[idx] = c.id;
-  return {new_page(p), true};
+  balance(p, idx);
+  return {replace_page(id, p), true};
 }
 
 std::optional<Bytes> Index::find_rec(uint64_t id, const Bytes& key) const {
@@ -830,13 +928,45 @@ bool Index::erase_node(NodeID id) {
   if (!e) return false;
   if (e->type == NodeType::Directory)
     iterate_children(id, [](const FileEntry&) { throw VaultError("INVALID", "目录非空"); });
-  auto entries = erase_rec(root_entries_, entry_key(e->parent, e->name));
-  auto nodes = erase_rec(root_nodes_, encode_id(id));
-  if (!entries.found || !nodes.found) throw VaultError("CORRUPT", "节点索引不一致");
-  root_entries_ = entries.id;
-  root_nodes_ = nodes.id;
+  root_entries_ = erase_key(root_entries_, entry_key(e->parent, e->name));
+  root_nodes_ = erase_key(root_nodes_, encode_id(id));
   --node_count_;
   return true;
+}
+
+void Index::relocate(NodeID id, NodeID parent, const std::string& name) {
+  auto e = find_node(id);
+  if (!e) throw VaultError("NOT_FOUND", "节点不存在");
+  for (NodeID at = parent; at != ROOT_ID;) {
+    if (at == id) throw VaultError("INVALID", "不能移动到自身或子目录");
+    auto dir = find_node(at);
+    if (!dir || dir->type != NodeType::Directory) throw VaultError("INVALID", "目标目录无效");
+    at = dir->parent;
+  }
+  if (e->name == name && e->parent == parent) return;
+  if (lookup(parent, name)) throw VaultError("EXISTS", "同名节点已存在");
+  root_entries_ = erase_key(root_entries_, entry_key(e->parent, e->name));
+  root_nodes_ = erase_key(root_nodes_, encode_id(id));
+  --node_count_;
+  e->name = name;
+  e->parent = parent;
+  insert_node(*e);
+}
+
+void Index::update_free(const std::vector<FreeRange>& before, const std::vector<FreeRange>& after) {
+  size_t i = 0, j = 0;
+  while (i < before.size() || j < after.size()) {
+    if (i < before.size() && j < after.size() && before[i].offset == after[j].offset &&
+        before[i].size == after[j].size) {
+      ++i;
+      ++j;
+    } else if (j == after.size() || (i < before.size() && before[i].offset <= after[j].offset)) {
+      root_free_ = erase_key(root_free_, encode_id(before[i++].offset));
+    } else {
+      auto& hole = after[j++];
+      insert_into_tree(root_free_, encode_id(hole.offset), encode_free_value(hole.size));
+    }
+  }
 }
 
 void Index::validate() const {
@@ -973,6 +1103,9 @@ void Index::commit() {
 
   sb_ = nsb;
   active_slot_ = slot;
+  ++counters_.commits;
+  counters_.writes += dirty_.size();
+  for (auto id : dirty_) touch(id);
   dirty_.clear();
 }
 

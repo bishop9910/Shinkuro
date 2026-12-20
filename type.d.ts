@@ -14,6 +14,31 @@ export type NotifyOption = {
   body: string;
 }
 
+/** Decimal uint64. "1" is the root. "0" is the root's parent sentinel. */
+export type NodeId = string
+export type VaultNode = VaultEntry & {
+  id: NodeId
+  parent: NodeId
+  type: "file" | "directory"
+}
+
+export type VaultDirectory = {
+  parent: NodeId
+  entries: VaultNode[]
+  physical_size: number
+  free_bytes: number
+}
+
+export type NodeStat = VaultNode & { total_size: number; descendants: number }
+export type SearchHit = VaultNode & { path: VaultNode[] }
+export type ImportResult = { added: VaultNode[]; count: number }
+export type ExportResult = { dir: string; count: number }
+export type NodeQuery = { parent: NodeId; recursive: boolean; query: string }
+export type IndexStats = {
+  height: number; nodes: number; pages: number; live_pages: number
+  cache_hits: number; cache_misses: number; cached: number; page_writes: number; commits: number
+}
+
 export type VaultEntry = {
   name: string;
   size: number;

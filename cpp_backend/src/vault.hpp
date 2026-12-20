@@ -43,6 +43,19 @@ public:
   void lock();  // wipes keys, temp files and clears state
 
   Json list() const;
+  Json list(NodeID parent) const;
+  Json stat(NodeID id) const;
+  Json path(NodeID id) const;
+  Json search(NodeID parent, const std::string& query, bool recursive) const;
+  Json stats() const;
+  Json mkdir(NodeID parent, const std::string& name);
+  Json rename(NodeID id, const std::string& name);
+  Json move_nodes(const std::vector<NodeID>& ids, NodeID parent);
+  Json import_paths(NodeID parent, const std::vector<std::filesystem::path>& sources);
+  Json export_nodes(const std::vector<NodeID>& ids, const std::filesystem::path& dir);
+  Json remove_nodes(const std::vector<NodeID>& ids, bool recursive);
+  Json extract(NodeID id);
+  Json extract_to(NodeID id, const std::filesystem::path& dest);
   Json add(const std::filesystem::path& src_path);
   Json extract(const std::string& name);  // returns {path, name, size} (to temp dir)
   Json extract_to(const std::string& name,
@@ -63,7 +76,8 @@ private:
   Bytes salt_;
   uint32_t iterations_ = 0;
   uint64_t generation_ = 0;
-  std::vector<FileEntry> files_;
+  std::vector<FileEntry> files_;  // Only during open / migration.
+  uint64_t check_pages_ = 64;
   std::vector<FreeRange> free_;  // sorted-by-offset, coalesced reusable holes
   Index index_;
   std::filesystem::path temp_dir_;
@@ -96,7 +110,7 @@ private:
   // in-memory table is touched: callers persist first, truncate afterwards.
   uint64_t reclaim_trailing_free();
   void maybe_auto_reindex();
-  void decrypt_to(const FileEntry& e, const std::filesystem::path& out_path);
+  void decrypt_to(const FileEntry& e, const std::filesystem::path& out_path, bool overwrite = true);
   std::filesystem::path make_temp_dir();
   void wipe_temp_dir();
 
@@ -117,8 +131,17 @@ private:
   void release_idx_lock();
   void acquire_idx_lock();
 
-  FileEntry* find(const std::string& name);
-  const FileEntry* find(const std::string& name) const;
+  FileEntry node(NodeID id) const;
+  NodeID root_file(const std::string& name) const;
+  std::vector<FileEntry> snapshot() const;
+  std::vector<FileEntry> children(NodeID id) const;
+  std::vector<FileEntry> selection(const std::vector<NodeID>& ids) const;
+  size_t depth(NodeID id) const;
+  void mutate(const std::function<void()>& action);
+  FileEntry stage_file(NodeID parent, const std::filesystem::path& source);
+  FileEntry stage_directory(NodeID parent, const std::string& name);
+  void rollback();
+  void check_move(const FileEntry& e, NodeID parent) const;
 };
 
 }  // namespace shinkuro

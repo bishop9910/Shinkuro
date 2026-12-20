@@ -17,6 +17,7 @@
 //   {"id":N,"ok":true,"result":{...}}
 //   {"id":N,"ok":false,"error":{"code":"...","message":"..."}}
 #include <iostream>
+#include <charconv>
 #include <string>
 
 #include "crypto.hpp"
@@ -51,6 +52,23 @@ static void emit_progress(int64_t id, const std::string& phase, uint64_t done, u
   pr["total"] = static_cast<int64_t>(total);
   p["progress"] = pr;
   std::cout << p.dump() << "\n" << std::flush;
+}
+
+static NodeID node_id(const Json& j) {
+  if (!j.is_string()) throw VaultError("INVALID", "节点 ID 必须是十进制字符串");
+  auto s = j.as_string();
+  NodeID id = 0;
+  auto parsed = std::from_chars(s.data(), s.data() + s.size(), id);
+  if (!id || parsed.ec != std::errc() || parsed.ptr != s.data() + s.size())
+    throw VaultError("INVALID", "无效节点 ID");
+  return id;
+}
+
+static std::vector<NodeID> selected(const Json& params) {
+  if (!params.has("ids")) return {node_id(params["id"])};
+  std::vector<NodeID> ids;
+  for (const auto& j : params["ids"].as_array()) ids.push_back(node_id(j));
+  return ids;
 }
 
 // Executes one RPC method and returns its result (throws on failure).
@@ -96,16 +114,43 @@ static Json call(const std::string& method, const Json& params, int64_t id) {
     r["open"] = false;
     return r;
   }
-  if (method == "list") {
-    return g_vault.list();
+  auto parent = [&] { return params.has("parent") ? node_id(params["parent"]) : ROOT_ID; };
+  auto recursive = [&] { return params.has("recursive") && params["recursive"].as_bool(); };
+  if (method == "list") return params.has("parent") ? g_vault.list(parent()) : g_vault.list();
+  if (method == "stat") return g_vault.stat(node_id(params["id"]));
+  if (method == "index_stats") return g_vault.stats();
+  if (method == "get_path") return g_vault.path(node_id(params["id"]));
+  if (method == "search") return g_vault.search(parent(), params["query"].as_string(), recursive());
+  if (method == "mkdir") return g_vault.mkdir(parent(), params["name"].as_string());
+  if (method == "rename") return g_vault.rename(node_id(params["id"]), params["name"].as_string());
+  if (method == "move") {
+    auto moved = g_vault.move_nodes(selected(params), node_id(params["parent"]));
+    if (params.has("ids")) return moved;
+    return moved.as_array().front();
   }
+  if (method == "import_directory" || method == "import_paths" ||
+      (method == "add" && params.has("parent"))) {
+    std::vector<std::filesystem::path> sources;
+    if (method == "import_paths") {
+      for (const auto& src : params["paths"].as_array()) sources.push_back(to_path(src.as_string()));
+    } else {
+      sources.push_back(to_path(params["src"].as_string()));
+    }
+    return g_vault.import_paths(parent(), sources);
+  }
+  if (method == "extract_directory" || method == "export_nodes")
+    return g_vault.export_nodes(selected(params), to_path(params["dest"].as_string()));
+  if (method == "delete" && (params.has("id") || params.has("ids")))
+    return g_vault.remove_nodes(selected(params), recursive());
   if (method == "add") {
     return g_vault.add(to_path(params["src"].as_string()));
   }
   if (method == "extract") {
+    if (params.has("id")) return g_vault.extract(node_id(params["id"]));
     return g_vault.extract(params["name"].as_string());
   }
   if (method == "extract_to") {
+    if (params.has("id")) return g_vault.extract_to(node_id(params["id"]), to_path(params["dest"].as_string()));
     return g_vault.extract_to(params["name"].as_string(), to_path(params["dest"].as_string()));
   }
   if (method == "change_password") {
@@ -186,6 +231,9 @@ int main() {
     try {
       resp["ok"] = true;
       resp["result"] = call(method, params, rid);
+    } catch (const std::filesystem::filesystem_error& err) {
+      resp["ok"] = false;
+      resp["error"] = make_error("IO_ERROR", err.what());
     } catch (const VaultError& ve) {
       resp["ok"] = false;
       resp["error"] = make_error(ve.code, ve.what());

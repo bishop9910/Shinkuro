@@ -217,18 +217,6 @@ void build_index_file(const std::filesystem::path& dest, const Bytes& key,
 
 // ---------------------------------------------------------------------------
 
-FileEntry* Vault::find(const std::string& name) {
-  for (auto& e : files_)
-    if (e.parent == ROOT_ID && e.type == NodeType::File && e.name == name) return &e;
-  return nullptr;
-}
-
-const FileEntry* Vault::find(const std::string& name) const {
-  for (const auto& e : files_)
-    if (e.parent == ROOT_ID && e.type == NodeType::File && e.name == name) return &e;
-  return nullptr;
-}
-
 void Vault::derive_keys(const std::string& password, const Bytes& salt, uint32_t iterations) {
   master_key_ = pbkdf2_sha256(password, salt, iterations, KEY_SIZE);
   Bytes salt_idx = {'S', 'K', 'i', 'd', 'x', 'v', '1'};
@@ -250,6 +238,7 @@ void Vault::clear_keys() {
   iterations_ = 0;
   generation_ = 0;
   files_.clear();
+  check_pages_ = 64;
   free_.clear();
 }
 
@@ -720,12 +709,13 @@ void Vault::trim_trailing_garbage() {
 
 void Vault::maybe_auto_reindex() {
   uint64_t next = index_.next_page();
-  if (next < 64) return;
+  if (next < check_pages_) return;
   uint64_t live = index_.live_page_count();
-  if (next < 2 * (live + 1)) return;
+  check_pages_ = std::max<uint64_t>(64, 2 * (live + 1));
+  if (next < check_pages_) return;
   release_idx_lock();
   try {
-    index_.reindex(files_, free_, generation_);
+    index_.reindex(snapshot(), free_, generation_);
   } catch (...) {
     acquire_idx_lock();
     try {
@@ -767,6 +757,7 @@ void Vault::open(const std::filesystem::path& vault_path, const std::string& pas
     cleanup_pair();
     open_ = true;
     trim_trailing_garbage();
+    std::vector<FileEntry>().swap(files_);
     if (should_auto_compact()) compact();
     temp_dir_ = make_temp_dir();
     acquire_locks();
@@ -822,27 +813,24 @@ bool Vault::validate_layout() {
 // ---------------------------------------------------------------------------
 
 Json Vault::list() const {
-  if (!open_) throw VaultError("NOT_OPEN", "保险柜未打开");
-  Json arr = Json::Array();
-  for (const auto& e : files_) {
-    if (e.parent != ROOT_ID || e.type != NodeType::File) continue;
-    Json o = Json::Object();
-    o["name"] = e.name;
-    o["size"] = static_cast<int64_t>(e.size);
-    o["mtime"] = e.mtime;
-    arr.push_back(std::move(o));
-  }
-  Json res = Json::Object();
-  res["path"] = vault_path_.u8string();
-  res["count"] = static_cast<int64_t>(arr.as_array().size());
-  res["physical_size"] = static_cast<int64_t>(vault_file_size());
-  res["free_bytes"] = static_cast<int64_t>(free_bytes());
-  res["files"] = std::move(arr);
-  return res;
+  auto items = children(ROOT_ID);
+  std::sort(items.begin(), items.end(), [](const auto& a, const auto& b) { return a.seq < b.seq; });
+  Json::Array files;
+  for (const auto& e : items)
+    if (e.type == NodeType::File)
+      files.emplace_back(Json::Object{{"name", e.name}, {"size", e.size}, {"mtime", e.mtime}});
+  return Json::Object{{"path", vault_path_.u8string()}, {"count", uint64_t(files.size())},
+                      {"physical_size", vault_file_size()}, {"free_bytes", free_bytes()},
+                      {"files", std::move(files)}};
 }
 
 Json Vault::add(const std::filesystem::path& src_path) {
-  if (!open_) throw VaultError("NOT_OPEN", "保险柜未打开");
+  FileEntry e;
+  mutate([&] { e = stage_file(ROOT_ID, src_path); });
+  return Json::Object{{"name", e.name}, {"size", e.size}, {"mtime", e.mtime}};
+}
+
+FileEntry Vault::stage_file(NodeID parent, const std::filesystem::path& src_path) {
   std::error_code ec;
   if (!std::filesystem::exists(src_path, ec)) throw VaultError("NOT_FOUND", "源文件不存在");
   if (!std::filesystem::is_regular_file(src_path, ec))
@@ -859,9 +847,10 @@ Json Vault::add(const std::filesystem::path& src_path) {
   }
 
   std::string name = src_path.filename().u8string();
-  if (index_.lookup(ROOT_ID, name)) throw VaultError("EXISTS", "已存在同名文件: " + name);
+  if (index_.lookup(parent, name)) throw VaultError("EXISTS", "已存在同名文件: " + name);
 
   uint64_t src_size = std::filesystem::file_size(src_path, ec);
+  if (ec || src_size > INT64_MAX - chunk_len(0)) throw VaultError("IO_ERROR", "无法读取文件大小");
   int64_t mtime = last_write_time_unix(src_path);
   Bytes file_id = random_bytes(FILE_ID_SIZE);
   Bytes nonce = random_bytes(NONCE_SIZE);
@@ -913,31 +902,14 @@ Json Vault::add(const std::filesystem::path& src_path) {
   e.offset = offset;
   e.mtime = mtime;
   e.file_id = std::move(file_id);
-  e.seq = files_.empty() ? 0 : files_.back().seq + 1;
-  try {
-    index_.insert_node(e);
-    files_.push_back(e);
-    if (reuse) consume_free(reuse_idx, need);
-    commit_index();
-  } catch (...) {
-    // Re-sync in-memory state with whatever actually persisted on disk.
-    try {
-      reload_index_state();
-    } catch (...) {
-      lock();
-    }
-    throw;
-  }
-  maybe_auto_reindex();
-
-  Json o = Json::Object();
-  o["name"] = name;
-  o["size"] = static_cast<int64_t>(src_size);
-  o["mtime"] = mtime;
-  return o;
+  e.seq = index_.next_node();
+  e.parent = parent;
+  index_.insert_node(e);
+  if (reuse) consume_free(reuse_idx, need);
+  return e;
 }
 
-void Vault::decrypt_to(const FileEntry& e, const std::filesystem::path& out_path) {
+void Vault::decrypt_to(const FileEntry& e, const std::filesystem::path& out_path, bool overwrite) {
   std::error_code ec;
   if (std::filesystem::equivalent(out_path, vault_path_, ec) ||
       std::filesystem::equivalent(out_path, index_path_, ec))
@@ -970,7 +942,18 @@ void Vault::decrypt_to(const FileEntry& e, const std::filesystem::path& out_path
       throw VaultError("CORRUPT", "数据校验失败，保险柜可能被篡改");
     }
     finish_write(out);
-    atomic_replace(tmp, out_path);
+    if (overwrite) {
+      atomic_replace(tmp, out_path);
+    } else {
+#ifdef _WIN32
+      if (!MoveFileExW(win_extended_path(tmp).c_str(), win_extended_path(out_path).c_str(),
+                       MOVEFILE_WRITE_THROUGH))
+        throw VaultError("IO_ERROR", "无法导出文件: " + win32_last_error());
+#else
+      std::filesystem::create_hard_link(tmp, out_path);
+      remove_if_exists(tmp);
+#endif
+    }
   } catch (...) {
     if (out) std::fclose(out);
     std::fclose(vf);
@@ -981,16 +964,20 @@ void Vault::decrypt_to(const FileEntry& e, const std::filesystem::path& out_path
 }
 
 Json Vault::extract(const std::string& name) {
-  if (!open_) throw VaultError("NOT_OPEN", "保险柜未打开");
-  const FileEntry* e = find(name);
-  if (!e) throw VaultError("NOT_FOUND", "文件不存在: " + name);
+  return extract(root_file(name));
+}
+
+Json Vault::extract(NodeID id) {
+  const auto file = node(id);
+  if (file.type != NodeType::File) throw VaultError("INVALID", "需要文件");
+  const auto* e = &file;
 
   if (temp_dir_.empty()) {
     temp_dir_ = make_temp_dir();
     if (temp_dir_.empty())
       throw VaultError("IO_ERROR", "无法创建临时目录：" + temp_error_ + "，请检查系统临时目录权限");
   }
-  std::string base = basename_utf8(name);
+  std::string base = basename_utf8(e->name);
   // Keep the temp file name short and derived from the sequence number: a long
   // stored name plus the temp directory path can blow past MAX_PATH and make
   // fopen fail. The extension is preserved so the shell can pick an app.
@@ -1011,9 +998,13 @@ Json Vault::extract(const std::string& name) {
 }
 
 Json Vault::extract_to(const std::string& name, const std::filesystem::path& dest) {
-  if (!open_) throw VaultError("NOT_OPEN", "保险柜未打开");
-  const FileEntry* e = find(name);
-  if (!e) throw VaultError("NOT_FOUND", "文件不存在: " + name);
+  return extract_to(root_file(name), dest);
+}
+
+Json Vault::extract_to(NodeID id, const std::filesystem::path& dest) {
+  const auto file = node(id);
+  if (file.type != NodeType::File) throw VaultError("INVALID", "需要文件");
+  const auto* e = &file;
 
   decrypt_to(*e, dest);
 
@@ -1025,49 +1016,7 @@ Json Vault::extract_to(const std::string& name, const std::filesystem::path& des
 }
 
 uint64_t Vault::remove(const std::string& name) {
-  if (!open_) throw VaultError("NOT_OPEN", "保险柜未打开");
-  size_t idx = files_.size();
-  for (size_t i = 0; i < files_.size(); i++) {
-    if (files_[i].parent == ROOT_ID && files_[i].type == NodeType::File && files_[i].name == name) {
-      idx = i;
-      break;
-    }
-  }
-  if (idx == files_.size()) throw VaultError("NOT_FOUND", "文件不存在: " + name);
-
-  // Lazy delete: mark the chunk as free instead of rewriting the whole
-  // vault. The index commit happens FIRST (atomic) and already carries the
-  // reclaimed tail, so the persisted table never describes bytes past EOF; the
-  // trailing truncation is an idempotent post-step, so a crash between the two
-  // is self-healed at open.
-  uint64_t len = chunk_len(files_[idx].size);
-  uint64_t off = files_[idx].offset;
-  uint64_t shrink_to;
-  try {
-    if (!index_.erase_node(files_[idx].id)) throw VaultError("CORRUPT", "索引缺少文件");
-    files_.erase(files_.begin() + static_cast<std::ptrdiff_t>(idx));
-    add_free(off, len);
-    shrink_to = reclaim_trailing_free();
-    commit_index();
-  } catch (...) {
-    try {
-      reload_index_state();
-    } catch (...) {
-      lock();
-    }
-    throw;
-  }
-  if (shrink_to != 0 && shrink_to < vault_file_size()) {
-    try {
-      truncate_vault(shrink_to);
-    } catch (const std::exception& e) {
-      // The delete is already durable; leftover trailing bytes are trimmed at
-      // the next open().
-      std::fprintf(stderr, "[shinkuro] trim failed: %s\n", e.what());
-    }
-  }
-  maybe_auto_reindex();
-  return len;
+  return remove_nodes({root_file(name)}, false)["freed"].as_int();
 }
 
 // ---- Free-space management ----
@@ -1132,12 +1081,6 @@ void Vault::consume_free(size_t idx, uint64_t need) {
 
 uint64_t Vault::reclaim_trailing_free() {
   uint64_t vsize = vault_file_size();
-  uint64_t live_end = VAULT_HEADER_SIZE;
-  for (const auto& e : files_) {
-    if (e.type == NodeType::Directory) continue;
-    uint64_t eend = e.offset + NONCE_SIZE + 8 + e.size + TAG_SIZE;
-    if (eend > live_end) live_end = eend;
-  }
   uint64_t target = 0;
   while (!free_.empty()) {
     const FreeRange& last = free_.back();
@@ -1146,9 +1089,7 @@ uint64_t Vault::reclaim_trailing_free() {
       free_.pop_back();
       continue;
     }
-    // A hole overlapping live data can only come from a damaged index, and
-    // truncating there would destroy that file: keep the tail instead.
-    if (last.offset < live_end) break;
+    // validate_layout() rejects overlapping ranges before the first write.
     target = last.offset;
     vsize = last.offset;
     free_.pop_back();
@@ -1165,7 +1106,7 @@ void Vault::truncate_vault(uint64_t size) {
   LARGE_INTEGER li;
   li.QuadPart = static_cast<LONGLONG>(size);
   BOOL ok1 = SetFilePointerEx(h, li, nullptr, FILE_BEGIN);
-  BOOL ok2 = SetEndOfFile(h);
+  BOOL ok2 = ok1 && SetEndOfFile(h);
   DWORD err = GetLastError();
   CloseHandle(h);
   if (!ok1 || !ok2)
@@ -1198,18 +1139,20 @@ Json Vault::compact() {
   std::filesystem::path idx_tmp = index_path_;
   idx_tmp += ".tmp";
 
+  auto nodes = snapshot();
+  std::sort(nodes.begin(), nodes.end(), [](const auto& a, const auto& b) { return a.seq < b.seq; });
   // Sort kept files by their current offset, then pack them left.
   std::vector<size_t> order;
-  for (size_t i = 0; i < files_.size(); i++)
-    if (files_[i].type == NodeType::File) order.push_back(i);
+  for (size_t i = 0; i < nodes.size(); i++)
+    if (nodes[i].type == NodeType::File) order.push_back(i);
   std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-    return files_[a].offset < files_[b].offset;
+    return nodes[a].offset < nodes[b].offset;
   });
 
-  std::vector<uint64_t> new_offsets(files_.size(), 0);
+  std::vector<uint64_t> new_offsets(nodes.size(), 0);
   uint64_t after = VAULT_HEADER_SIZE;
   uint64_t total = 0;
-  for (auto i : order) total += chunk_len(files_[i].size);
+  for (auto i : order) total += chunk_len(nodes[i].size);
   report("compact", 0, total);
   uint64_t done = 0;
 
@@ -1226,7 +1169,7 @@ Json Vault::compact() {
     try {
       write_vault_header(newf, new_gen);
       for (size_t i : order) {
-        const FileEntry& e = files_[i];
+        const FileEntry& e = nodes[i];
         uint64_t len = chunk_len(e.size);
         if (file_seek(oldf, e.offset) != 0) throw VaultError("IO_ERROR", "定位数据失败");
         copy_bytes(oldf, newf, len);
@@ -1248,7 +1191,7 @@ Json Vault::compact() {
   }
 
   // 2) Build the new index (new offsets, empty free list, new generation).
-  std::vector<FileEntry> nf = files_;
+  std::vector<FileEntry> nf = std::move(nodes);
   for (size_t i = 0; i < nf.size(); i++) nf[i].offset = new_offsets[i];
   build_index_file(idx_tmp, idx_key_, pair_token_, new_gen, nf, {}, index_.next_node());
 
@@ -1256,7 +1199,7 @@ Json Vault::compact() {
   swap_pair_in();
 
   // 4) Adopt the new in-memory state.
-  files_ = std::move(nf);
+
   free_.clear();
   generation_ = new_gen;
   try {
@@ -1298,7 +1241,7 @@ void Vault::change_password(const std::string& old_password, const std::string& 
   idx_tmp += ".tmp";
 
   // Re-encryption packs live chunks in insertion order, even after hole reuse.
-  auto packed = files_;
+  auto packed = snapshot();
   uint64_t next = VAULT_HEADER_SIZE;
   {
     FILE* oldf = fopen_path(vault_path_, "rb");
@@ -1320,7 +1263,7 @@ void Vault::change_password(const std::string& old_password, const std::string& 
     try {
       write_vault_header(newf, new_gen);
       uint64_t total = 0;
-      for (const auto& e : files_) total += e.size;
+      for (const auto& e : packed) total += e.size;
       report("reencrypt", 0, total);
       uint64_t processed = 0;
       for (auto& e : packed) {
@@ -1369,7 +1312,6 @@ void Vault::change_password(const std::string& old_password, const std::string& 
 
   // 4) Adopt new keys + generation, reopen the index with the new key.
   secure_zero(master_key_);
-  files_ = std::move(packed);
   free_.clear();
   master_key_ = std::move(new_master);
   secure_zero(idx_key_);

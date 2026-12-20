@@ -135,6 +135,31 @@ Bytes read_all(const std::filesystem::path& path) {
   return Bytes(std::istreambuf_iterator<char>(f), {});
 }
 
+void test_scale(const std::filesystem::path& path) {
+  Index idx;
+  idx.create(path, random_bytes(32), random_bytes(32), 1);
+  std::vector<FileEntry> nodes;
+  constexpr size_t count = 100000;
+  for (size_t i = 0; i < count; ++i) {
+    FileEntry e;
+    e.id = i + 2;
+    e.file_id = Bytes(16);
+    e.name = std::to_string(i) + ".txt";
+    nodes.push_back(e);
+  }
+  idx.build(nodes, {}, count + 2);
+  assert(idx.stats().cached <= 256);
+  std::printf("100k index: %llu pages, height %zu\n",
+              static_cast<unsigned long long>(idx.live_page_count()), idx.stats().height);
+  for (size_t i = 0; i < 10000; ++i) assert(idx.erase_node(nodes[i * 5].id));
+  idx.commit();
+  idx.reopen(1);
+  idx.validate();
+  assert(idx.node_count() == 90000);
+  assert(idx.stats().cached <= 256);
+  std::puts("10k sparse deletions PASS");
+}
+
 void test_nodes(const std::filesystem::path& path) {
   Index idx;
   Bytes key = random_bytes(32), token = random_bytes(32);
@@ -186,7 +211,13 @@ void test_nodes(const std::filesystem::path& path) {
   idx.reindex(nodes, {}, 5);
   assert(idx.next_page() == idx.live_page_count() + 1);
   assert(!idx.lookup(other.id, child.name) && idx.next_node() == next);
-  std::puts("Directory range, rollback and stable IDs PASS");
+  for (const auto& e : nodes) if (e.type == NodeType::File) assert(idx.erase_node(e.id));
+  assert(idx.erase_node(folder.id) && idx.erase_node(other.id));
+  idx.commit();
+  idx.reopen(5);
+  idx.validate();
+  assert(idx.node_count() == 0 && idx.live_page_count() == 0);
+  std::puts("Directory range, rollback, merge and stable IDs PASS");
 }
 
 std::string read_magic(const std::filesystem::path& p) {
@@ -216,7 +247,10 @@ bool test_migration(bool v2) {
 
   build_legacy(vault, idx, "pw", data, v2);
   const auto original = read_all(vault), original_index = read_all(idx);
-  if (v2) test_nodes(dir / "nodes.idx");
+  if (v2) {
+    test_nodes(dir / "nodes.idx");
+    test_scale(dir / "scale.idx");
+  }
 
   Vault v;
   bool ok = true;
@@ -229,6 +263,25 @@ bool test_migration(bool v2) {
     }
     v.open(vault, "pw");
     assert(read_all(vault) == original);
+#ifdef SHINKURO_TEST_FAULTS
+    auto src = dir / "incoming.bin";
+    std::ofstream(src) << "additional data";
+    // Four content writes, then two pages with three writes each, then the slot.
+    for (int fail : {1, 5, 11}) {
+      fail_after_writes = fail;
+      try {
+        v.add(src);
+        assert(false);
+      } catch (const VaultError& err) {
+        assert(err.code == "IO_ERROR");
+      }
+      fail_after_writes = -1;
+      assert(v.is_open() && v.list()["count"].as_int() == 1 && read_all(vault) == original);
+      v.lock();
+      v.open(vault, "pw");
+    }
+    std::puts("Injected write failures PASS");
+#endif
     Json list = v.list();
     int count = (int)list["count"].as_int();
     std::string name = list["files"].as_array()[0]["name"].as_string();

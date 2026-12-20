@@ -5,9 +5,11 @@ import fs from 'node:fs'
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { vaultClosed, vaultOpened } from './autolock'
 
-export type VaultEntry = { name: string; size: number; mtime: number }
-export type VaultList = { path: string; count: number; files: VaultEntry[] }
-export type OpenState = { open: boolean }
+import type {
+  VaultEntry, VaultList, OpenState, NodeId, VaultNode, VaultDirectory, NodeStat,
+  ImportResult, ExportResult, SearchHit, NodeQuery, IndexStats,
+} from '../../type'
+export type { VaultEntry, VaultList, OpenState } from '../../type'
 
 export class VaultBackendError extends Error {
   code: string
@@ -99,7 +101,7 @@ function ensureBackend(): ChildProcessWithoutNullStreams {
   })
   proc.stderr.setEncoding('utf8')
   proc.stderr.on('data', (c: string) => {
-    stderrBuf += c
+    stderrBuf = (stderrBuf + c).slice(-4096)
   })
   // Swallow EPIPE: if the backend exits before we finish writing (e.g. during quit),
   // the write error must not crash the main process.
@@ -112,7 +114,7 @@ function ensureBackend(): ChildProcessWithoutNullStreams {
   })
   proc.on('exit', (code) => {
     proc = null
-    if (code !== 0) {
+    if (pending.size) {
       failAll(
         new Error(`保险柜后端异常退出（code=${code}）${stderrBuf.trim() ? '：' + stderrBuf.trim() : ''}`)
       )
@@ -143,7 +145,59 @@ function fail(e: unknown) {
   return { ok: false, error: { code: 'INTERNAL', message: e instanceof Error ? e.message : String(e) } }
 }
 
+function nodeHandler<T>(channel: string, handler: (arg: T) => Promise<unknown>) {
+  ipcMain.handle('vault:' + channel, async (_event, arg: T) => {
+    try {
+      return ok(await handler(arg))
+    } catch (e) {
+      return fail(e)
+    }
+  })
+}
+
 export function registerVaultIpc() {
+  nodeHandler<NodeId>('listDirectory', parent => request<VaultDirectory>('list', { parent }))
+  nodeHandler<NodeId>('nodeStat', id => request<NodeStat>('stat', { id }))
+  nodeHandler<NodeId>('nodePath', id => request<VaultNode[]>('get_path', { id }))
+  nodeHandler('indexStats', () => request<IndexStats>('index_stats'))
+  nodeHandler<NodeQuery>('searchNodes', ({ parent, query, recursive }) =>
+    request<SearchHit[]>('search', { parent, query, recursive }))
+  nodeHandler<{ parent: NodeId; name: string }>('mkdir', ({ parent, name }) =>
+    request<VaultNode>('mkdir', { parent, name }))
+  nodeHandler<{ id: NodeId; name: string }>('renameNode', ({ id, name }) =>
+    request<VaultNode>('rename', { id, name }))
+  nodeHandler<{ id: NodeId; parent: NodeId }>('moveNode', ({ id, parent }) =>
+    request<VaultNode>('move', { id, parent }))
+  nodeHandler<{ ids: NodeId[]; parent: NodeId }>('moveNodes', ({ ids, parent }) =>
+    request<VaultNode[]>('move', { ids, parent }))
+  nodeHandler<{ ids: NodeId[]; recursive: boolean }>('deleteNodes', ({ ids, recursive }) =>
+    request('delete', { ids, recursive }))
+  nodeHandler<{ parent: NodeId; paths: string[] }>('importPaths', ({ parent, paths }) =>
+    request<ImportResult>('import_paths', { parent, paths }))
+  nodeHandler<{ parent: NodeId; directory: boolean }>('pickImport', async ({ parent, directory }) => {
+    const r = await dialog.showOpenDialog({
+      properties: [directory ? 'openDirectory' : 'openFile', 'multiSelections'],
+    })
+    if (r.canceled || !r.filePaths.length) return null
+    return request<ImportResult>('import_paths', { parent, paths: r.filePaths })
+  })
+  nodeHandler<NodeId[]>('exportNodes', async ids => {
+    const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] })
+    if (r.canceled || !r.filePaths.length) return null
+    return request<ExportResult>('export_nodes', { ids, dest: r.filePaths[0] })
+  })
+  nodeHandler<NodeId>('openNode', async id => {
+    const file = await request<{ path: string; name: string; size: number }>('extract', { id })
+    const error = await shell.openPath(file.path)
+    return { ...file, opened: !error, openError: error || null }
+  })
+  nodeHandler<NodeId>('saveNode', async id => {
+    const file = await request<NodeStat>('stat', { id })
+    const r = await dialog.showSaveDialog({ defaultPath: path.basename(file.name) })
+    if (r.canceled || !r.filePath) return null
+    return request('extract_to', { id, dest: r.filePath })
+  })
+
   ipcMain.handle('vault:isOpen', async () => {
     try {
       return ok(await request<OpenState>('is_open'))
