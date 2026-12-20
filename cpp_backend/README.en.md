@@ -75,37 +75,37 @@ chunk_key  = HKDF-SHA256(master_key, "SKchnkv1", pair_token, 32B)
 - Each file block uses its own random nonce and AES-256-GCM authenticated encryption, AAD = file_id(16) + data_len(8).
 - GCM uses no padding, so `ciphertext length == plaintext length`.
 - **Adding a file**: first reuse a free hole recorded in the index (best-fit); only when none fits append a new block at the end of `.vault`.
-- **Deleting a file**: O(1) lazy delete — first commit the index atomically (marking the block free), then truncate the file tail, achieving "delete shrinks the file". Holes left in the middle are reused by later adds, so deleting one file from a large vault does not need an O(entire file) copy.
+- **Deleting a file**: lazy delete — first commit the index atomically (marking the block free), then truncate the file tail, achieving "delete shrinks the file". Holes left in the middle are reused by later adds, so deleting one file from a large vault does not need an O(entire file) copy.
 - Free holes (including cross-file merging) are persisted with the index; `compact` removes them with a "temp file + atomic replace" and really shrinks the vault.
 
-### `.idx` layout (version 2, encrypted B+ tree)
+### `.idx` layout (version 3, encrypted B+ tree)
 
 The index file is a sequence of **fixed-size pages**, one page per tree node, each independently AES-256-GCM encrypted, with the page id being its physical slot:
 
 ```
 [0..63]    fixed header (plaintext):
-           magic(8)="SKIDX002" | version(4)=2 | pair_token(32)
+           magic(8)="SKIDX003" | version(4)=3 | pair_token(32)
            page_size(4)=4096 | generation(8) | reserved(8)
 [64..255]  two superblock slots (96B each):
            nonce(12) | GCM(superblock 64B) | tag(16) | pad
 [256..]    page slot area: slots 1..N, each = nonce(12) | GCM(page 4096B) | tag(16)
 ```
 
-- Files are organized into a B+ tree keyed by file name (UTF-8 byte order), value = `{size,offset,mtime,file_id,seq}`; free intervals (`free`) form a second B+ tree keyed by offset.
-- The **superblock** carries a monotonically increasing `seq`, the root page ids of both trees, the `next_page` high-water mark, file/hole counts and a `generation`; the active slot is the one with the larger `seq`. Page AAD binds `magic+version+pair_token+page_id`, preventing pages from being moved or replaced wholesale.
-- **Atomic commit (copy-on-write)**: one insert/delete rewrites only the O(log N) pages on the root→leaf path, new pages go to new slots (never overwritten in place), and finally the new superblock is written to the inactive slot and `fsync`ed. A crash at any point leaves one complete usable index version on disk (old or new superblock). Page space is append-only; `compact` / `change_password` / automatic reindex rebuild the whole tree packed to reclaim leaked pages.
-- Old-format (version 1) JSON indexes are **migrated automatically** to the B+ tree on open; the migration is forward compatible.
+- The node tree uses big-endian 64-bit node IDs. Values contain size, offset, mtime, 16-byte file_id, seq, parent, a one-byte type and a UTF-8 name. Directories have zeroed content fields. The implicit root has ID 1.
+- The directory tree maps a big-endian parent ID followed by name bytes to a big-endian node ID. A parent range scan lists direct children. Names are byte-unique within each directory. The free tree remains ordered by offset.
+- Each superblock stores eight little-endian 64-bit integers in order, `seq, root_nodes, root_free, next_page, node_count, root_entries, generation, next_node`. All three trees commit together. Sync copy-on-write pages first, then write and sync the inactive superblock. Open selects the authenticated slot with the highest sequence number.
+- V1 JSON and V2 paged indexes migrate on first successful open. Existing files go into the root. The engine reopens the temporary V3 index and compares nodes and free ranges before replacing the old index. Back up both files before upgrading. Older apps cannot read V3. Migration itself leaves content blocks untouched. The existing RPC addresses root files only.
 
 ## Atomicity and crash recovery
 
 - Every index change (add/delete file, free-table change) is **atomic**: copy-on-write + dual superblock + `fsync`, so a crash lands on either the "old state" or the "new state", never a half-written index.
-- `add` writes the content block first and commits the index afterwards: a crash leaves only an orphan block (trimmed from the tail on the next `open` by the referenced range), never damaged data.
+- `add` checks, syncs and closes the content file before committing the index: a crash leaves only an orphan block (trimmed from the tail on the next `open` by the referenced range), never damaged data.
 - `delete` removes the trailing holes from the index and commits **before** truncating the `.vault`: the index never describes bytes beyond EOF, truncation is idempotent, and `open` self-heals after a crash. The opposite order (truncate first, commit afterwards) leaves holes pointing past EOF in the index, which `open`'s integrity check reports as `CORRUPT` — that order is exactly what produced the "vault is corrupted" error after deleting every file, locking and reopening.
 - `open` tolerates indexes whose holes point past EOF: out-of-range holes are dropped/clamped and the index is rebuilt, so an empty vault left by an older version (or one with a trailing hole left after truncation) opens according to its real contents instead of being reported as corrupted.
 - `compact` / `change_password` replace both `.vault` and `.idx`: "write `*.tmp` → `fsync` → back up `*.old` → rename replace → delete `*.old`", and write a monotonically increasing **`generation`** into both file headers. On `open()`, leftover `*.old`/`*.tmp` files are compared by plaintext `generation`:
   - equal → commit was complete, clean up the leftovers;
   - different → roll back to the `*.old` backup pair (a torn `change_password` must be retried with the old password).
-- So a crash at any point is recovered into a consistent state on the next open (either the new state, or the old state rolled back from the backup), and the RPC protocol and error codes stay unchanged.
+- Recovery checks backups for missing live files before validating the restored pair. Password changes pack all live chunks, recompute offsets and clear the free list. Extraction writes a random temporary file in the destination directory and replaces the target only after authentication and sync succeed.
 
 ## RPC protocol
 

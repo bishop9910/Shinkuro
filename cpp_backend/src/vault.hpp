@@ -47,7 +47,7 @@ public:
   Json extract(const std::string& name);  // returns {path, name, size} (to temp dir)
   Json extract_to(const std::string& name,
                   const std::filesystem::path& dest);  // returns {path, name, size}
-  uint64_t remove(const std::string& name);  // O(1) lazy delete; returns bytes reclaimed
+  uint64_t remove(const std::string& name);  // lazy delete; returns bytes reclaimed
   Json compact();                            // defrag/shrink: returns {before, after, freed}
   void change_password(const std::string& old_password, const std::string& new_password);
 
@@ -78,15 +78,17 @@ private:
   void derive_keys(const std::string& password, const Bytes& salt, uint32_t iterations);
   void clear_keys();
   void read_vault_header();
-  void load_index_v2();
+  void load_paged_index();
   void load_index_legacy();
   void rebuild_mirrors();
   void commit_index();
   void reload_index_state();
   void write_vault_header(FILE* f, uint64_t gen);
   void migrate_legacy_index();
+  bool validate_layout();
   std::string read_index_magic() const;
   void recover_files();
+  void cleanup_pair();
   void swap_pair_in();
   void trim_trailing_garbage();
   // Pops the in-memory holes that reach the end of the vault and returns the

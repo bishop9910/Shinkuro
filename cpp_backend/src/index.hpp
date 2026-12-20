@@ -25,18 +25,21 @@
 #include <vector>
 
 #include "crypto.hpp"
+#include "storage.hpp"
 #include "util.hpp"
 
 namespace shinkuro {
 
-struct VaultError : std::runtime_error {
-  std::string code;
-  VaultError(std::string c, const std::string& msg) : std::runtime_error(msg), code(std::move(c)) {}
-};
+using NodeID = uint64_t;
+constexpr NodeID ROOT_ID = 1;  // implicit directory, never stored as its own child
+enum class NodeType : uint8_t { File, Directory };
 
-// One indexed file. `seq` preserves insertion order so list() can keep the
+// One indexed node. `seq` preserves insertion order so list() can keep the
 // historical ordering regardless of the tree's lexicographic key order.
 struct FileEntry {
+  NodeID id = 0;
+  NodeID parent = ROOT_ID;
+  NodeType type = NodeType::File;
   std::string name;
   uint64_t size = 0;
   uint64_t offset = 0;
@@ -77,43 +80,48 @@ public:
   void reopen(uint64_t expected_generation);
 
   // ---- tree operations (buffered; not durable until commit()) ----
-  void insert_file(const FileEntry& e);
-  bool erase_file(const std::string& name);  // returns false if not present
-  std::optional<FileEntry> find_file(const std::string& name) const;
-  void iterate_files(const std::function<void(const FileEntry&)>& cb) const;
-  uint64_t file_count() const { return file_count_; }
-
+  bool legacy() const { return version_ == 2; }
+  NodeID next_node() const { return next_node_; }
+  void insert_node(FileEntry& e);
+  bool erase_node(NodeID id);
+  std::optional<FileEntry> find_node(NodeID id) const;
+  std::optional<FileEntry> lookup(NodeID parent, const std::string& name) const;
+  void iterate_children(NodeID parent, const std::function<void(const FileEntry&)>& cb) const;
+  void iterate_nodes(const std::function<void(const FileEntry&)>& cb) const;
+  uint64_t node_count() const { return node_count_; }
+  void validate() const;
   void set_free(const std::vector<FreeRange>& ranges);  // replaces the whole free tree
   void iterate_free(const std::function<void(const FreeRange&)>& cb) const;
-  uint64_t free_count() const { return free_count_; }
 
   // Atomically persist all buffered mutations (copy-on-write pages + superblock
-  // flip + fsync). On exception the on-disk state is unchanged (old superblock
-  // still active); callers may reopen() to reset in-memory state.
+  // flip + fsync). A failed final sync has an uncertain outcome. Reopen before
+  // further writes to select the durable state.
   void commit();
 
   uint64_t generation() const { return generation_; }
   void set_generation(uint64_t g) { generation_ = g; }
   uint64_t next_page() const { return next_page_; }
-  uint64_t live_page_count() const;  // reachable pages from both roots
+  uint64_t live_page_count() const;  // reachable pages across all roots
 
   // Rebuild the index compactly into a temp file and atomically replace it,
   // reclaiming leaked append-only slots and empty leaves. Takes the canonical
   // in-memory state (owned by Vault) as source of truth.
   void reindex(const std::vector<FileEntry>& files, const std::vector<FreeRange>& frees,
                uint64_t generation);
+  void build(const std::vector<FileEntry>& nodes, const std::vector<FreeRange>& frees,
+             NodeID next_node);
 
   // On-disk / in-memory representations. Public so the serialization helpers in
   // index.cpp (free functions) can use them.
   struct Superblock {
     uint64_t seq = 0;
-    uint64_t root_files = 0;  // 0 = empty
+    uint64_t root_nodes = 0;  // 0 = empty
     uint64_t root_free = 0;   // 0 = empty
     uint64_t next_page = 1;   // next unallocated slot id (high-water mark)
-    uint64_t file_count = 0;
-    uint64_t free_count = 0;
+    uint64_t node_count = 0;
+    uint64_t root_entries = 0;  // V2 held free_count here
     uint64_t generation = 0;
-    uint64_t reserved = 0;
+    NodeID next_node = ROOT_ID + 1;
   };
 
   enum class PageType : uint8_t { LEAF = 0, INTERNAL = 1 };
@@ -137,11 +145,13 @@ private:
   int active_slot_ = 0;
 
   // Working tree state (may diverge from sb_ between commit() calls).
-  uint64_t root_files_ = 0;
+  uint64_t root_nodes_ = 0;
   uint64_t root_free_ = 0;
   uint64_t next_page_ = 1;
-  uint64_t file_count_ = 0;
-  uint64_t free_count_ = 0;
+  uint64_t node_count_ = 0;
+  uint64_t root_entries_ = 0;
+  NodeID next_node_ = ROOT_ID + 1;
+  uint32_t version_ = 3;
   uint64_t generation_ = 0;
 
   mutable std::unordered_map<uint64_t, Page> cache_;
@@ -161,6 +171,7 @@ private:
   uint64_t slot_offset(uint64_t id) const;
 
   // ---- B+ tree algorithms (recursive, copy-on-write) ----
+  uint64_t bulk_load(std::vector<std::pair<Bytes, Bytes>> records);
   void insert_into_tree(uint64_t& root, const Bytes& key, const Bytes& value);
   uint64_t insert_rec(uint64_t id, const Bytes& key, const Bytes& value, bool& did_split,
                       Bytes& up_key, uint64_t& up_right);
@@ -171,6 +182,8 @@ private:
   EraseOut erase_rec(uint64_t id, const Bytes& key);
   std::optional<Bytes> find_rec(uint64_t id, const Bytes& key) const;
   void iterate_rec(uint64_t id, const std::function<void(const Bytes&, const Bytes&)>& cb) const;
+  void range_rec(uint64_t id, const Bytes& lower, const Bytes& upper,
+                 const std::function<void(const Bytes&, const Bytes&)>& cb) const;
   void count_reachable(uint64_t id, std::unordered_set<uint64_t>& seen) const;
 
   void reset_state();

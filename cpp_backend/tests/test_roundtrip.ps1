@@ -49,5 +49,5 @@ if (Test-Path $out1) { $ok1 = ([System.IO.File]::ReadAllBytes((Join-Path $area '
 if (Test-Path $out2) { $ok2 = ([System.IO.File]::ReadAllBytes((Join-Path $area 'out2.txt')) -join ',') -eq ($srcBytes -join ',') }
 Write-Output ("extract_to (old pw) matches source: " + $ok1)
 Write-Output ("extract_to (new pw) matches source: " + $ok2)
-Write-Output ("idx v2 file exists: " + (Test-Path (Join-Path $area 'v.vault.idx')))
+Write-Output ("idx V3 file exists: " + (Test-Path (Join-Path $area 'v.vault.idx')))
 if (-not ($ok1 -and $ok2)) { exit 1 }

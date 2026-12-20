@@ -4,6 +4,8 @@ A local encrypted vault: files are stored with **AES-256-GCM**, the UI handles i
 
 > One vault = one `.vault` encrypted container + one `.vault.idx` encrypted index. The two are tightly bound and neither is usable without the other.
 
+**Upgrade notice** On first successful open, V1 and V2 indexes automatically migrate to V3. Older applications cannot read V3. Back up both files together before upgrading. The engine supports directory indexes. The current UI manages files in the root directory.
+
 ## ✨ Features
 
 - **Create / open a vault**: `.vault` (encrypted container) and `.vault.idx` (encrypted index) are generated as a pair and bound to each other.
@@ -17,7 +19,7 @@ A local encrypted vault: files are stored with **AES-256-GCM**, the UI handles i
 - **Extract files**: decrypt and export any file to a location you choose (Save As).
 - **Change password**: re-encrypts block by block; the old password stops working immediately, no re-import needed.
 - **Delete protection**: `.vault` / `.idx` are locked while the vault is open, so a vault in use cannot be deleted by accident.
-- **Grow / shrink**: adding files appends encrypted blocks and grows the container; deleting files rewrites the container and packs the remaining data so it really gets smaller.
+- **Space management**: additions reuse holes, deletion reclaims trailing space, and compaction packs the remaining data.
 - **Wipe on close**: on lock, window close or exit, keys / index / temporary plaintext are wiped from memory and disk.
 - **Light / dark theme**: persisted to `config.json` in the user-data directory.
 - **Palette × mode**: three palettes — Steel, Rose and Celadon — each with free light / dark pairing, previewed live in Settings and persisted.

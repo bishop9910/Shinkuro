@@ -48,7 +48,7 @@ $out2 = Run @(
   '{"id":3,"method":"shutdown"}'
 )
 $parsed = $out2 | ForEach-Object { $_ | ConvertFrom-Json }
-$listRes = ($parsed | Where-Object { $_.result -and $_.result.count -ne $null } | Select-Object -First 1)
+$listRes = ($parsed | Where-Object { $_.ok -and $_.id -eq 2 } | Select-Object -First 1)
 $count = [int]$listRes.result.count
 $vaultOldGone = -not (Test-Path $vaultOld)
 

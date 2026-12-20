@@ -1,4 +1,5 @@
 #include "crypto.hpp"
+#include "storage.hpp"
 
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
@@ -154,7 +155,7 @@ Bytes gcm_decrypt(const Bytes& key, const Bytes& nonce, const Bytes& aad, const 
 }
 
 void gcm_encrypt_stream(const Bytes& key, const Bytes& nonce, const Bytes& aad, FILE* in,
-                        FILE* out, Progress progress) {
+                        FILE* out, uint64_t expected, Progress progress) {
   EVP_CIPHER_CTX* raw = EVP_CIPHER_CTX_new();
   if (!raw) throw CryptoError("EVP_CIPHER_CTX_new failed");
   CtxGuard guard(raw);
@@ -173,26 +174,28 @@ void gcm_encrypt_stream(const Bytes& key, const Bytes& nonce, const Bytes& aad, 
 
   std::vector<uint8_t> inbuf(CHUNK), outbuf(CHUNK + 16);
   uint64_t done = 0;
-  while (true) {
-    size_t n = std::fread(inbuf.data(), 1, CHUNK, in);
-    if (n == 0) break;
+  while (done < expected) {
+    size_t want = expected - done < CHUNK ? expected - done : CHUNK;
+    size_t n = std::fread(inbuf.data(), 1, want, in);
+    if (n != want) throw VaultError("IO_ERROR", "读取失败或源文件发生变化");
     int out_len = 0;
     if (EVP_EncryptUpdate(raw, outbuf.data(), &out_len, inbuf.data(), static_cast<int>(n)) != 1)
       throw CryptoError("encrypt update failed");
-    if (out_len > 0) std::fwrite(outbuf.data(), 1, out_len, out);
+    if (out_len > 0) write_bytes(out, outbuf.data(), out_len);
     done += n;
     if (progress) progress(done);
-    if (n < CHUNK) break;  // EOF
   }
+  if (std::fgetc(in) != EOF || std::ferror(in))
+    throw VaultError("IO_ERROR", "读取失败或源文件发生变化");
   int final_len = 0;
   if (EVP_EncryptFinal_ex(raw, outbuf.data(), &final_len) != 1)
     throw CryptoError("encrypt final failed");
-  if (final_len > 0) std::fwrite(outbuf.data(), 1, final_len, out);
+  if (final_len > 0) write_bytes(out, outbuf.data(), final_len);
 
   Bytes tag(TAG_SIZE);
   if (EVP_CIPHER_CTX_ctrl(raw, EVP_CTRL_GCM_GET_TAG, TAG_SIZE, tag.data()) != 1)
     throw CryptoError("get tag failed");
-  std::fwrite(tag.data(), 1, tag.size(), out);
+  write_bytes(out, tag.data(), tag.size());
 }
 
 void gcm_decrypt_stream(const Bytes& key, const Bytes& nonce, const Bytes& aad, FILE* in,
@@ -222,7 +225,7 @@ void gcm_decrypt_stream(const Bytes& key, const Bytes& nonce, const Bytes& aad, 
     int out_len = 0;
     if (EVP_DecryptUpdate(raw, outbuf.data(), &out_len, inbuf.data(), static_cast<int>(n)) != 1)
       throw CryptoError("decrypt update failed");
-    if (out_len > 0) std::fwrite(outbuf.data(), 1, out_len, out);
+    if (out_len > 0) write_bytes(out, outbuf.data(), out_len);
     remaining -= n;
   }
 
@@ -236,7 +239,7 @@ void gcm_decrypt_stream(const Bytes& key, const Bytes& nonce, const Bytes& aad, 
   if (EVP_DecryptFinal_ex(raw, outbuf.data(), &final_len) != 1) {
     throw AuthError();
   }
-  if (final_len > 0) std::fwrite(outbuf.data(), 1, final_len, out);
+  if (final_len > 0) write_bytes(out, outbuf.data(), final_len);
 }
 
 void gcm_reencrypt_stream(const Bytes& old_key, const Bytes& old_nonce, const Bytes& aad,
@@ -288,7 +291,7 @@ void gcm_reencrypt_stream(const Bytes& old_key, const Bytes& old_nonce, const By
     int out_len = 0;
     if (EVP_EncryptUpdate(e_ctx, outbuf.data(), &out_len, plain.data(), plain_len) != 1)
       throw CryptoError("encrypt update failed");
-    if (out_len > 0) std::fwrite(outbuf.data(), 1, out_len, out);
+    if (out_len > 0) write_bytes(out, outbuf.data(), out_len);
     remaining -= n;
     done += n;
     if (progress) progress(done);
@@ -308,18 +311,18 @@ void gcm_reencrypt_stream(const Bytes& old_key, const Bytes& old_nonce, const By
     int out_len = 0;
     if (EVP_EncryptUpdate(e_ctx, outbuf.data(), &out_len, plain.data(), final_plain) != 1)
       throw CryptoError("encrypt update failed");
-    if (out_len > 0) std::fwrite(outbuf.data(), 1, out_len, out);
+    if (out_len > 0) write_bytes(out, outbuf.data(), out_len);
   }
 
   // finalize encrypt + write new tag
   int final_cipher = 0;
   if (EVP_EncryptFinal_ex(e_ctx, outbuf.data(), &final_cipher) != 1)
     throw CryptoError("encrypt final failed");
-  if (final_cipher > 0) std::fwrite(outbuf.data(), 1, final_cipher, out);
+  if (final_cipher > 0) write_bytes(out, outbuf.data(), final_cipher);
   Bytes new_tag(TAG_SIZE);
   if (EVP_CIPHER_CTX_ctrl(e_ctx, EVP_CTRL_GCM_GET_TAG, TAG_SIZE, new_tag.data()) != 1)
     throw CryptoError("get tag failed");
-  std::fwrite(new_tag.data(), 1, new_tag.size(), out);
+  write_bytes(out, new_tag.data(), new_tag.size());
 }
 
 }  // namespace shinkuro

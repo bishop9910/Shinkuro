@@ -43,10 +43,10 @@ Bytes gcm_decrypt(const Bytes& key, const Bytes& nonce, const Bytes& aad, const 
                   const Bytes& tag);
 
 // Streaming AES-256-GCM for file contents (1 MiB chunks, no full buffering).
-// gcm_encrypt_stream reads all of `in`, writes ciphertext to `out`, then appends
+// gcm_encrypt_stream reads exactly `expected` bytes, writes ciphertext to `out`, then appends
 // the 16-byte GCM tag to `out`. `progress` (optional) reports bytes processed.
 void gcm_encrypt_stream(const Bytes& key, const Bytes& nonce, const Bytes& aad, FILE* in,
-                        FILE* out, Progress progress = {});
+                        FILE* out, uint64_t expected, Progress progress = {});
 // gcm_decrypt_stream reads exactly `cipher_len` bytes of ciphertext from `in`,
 // writes plaintext to `out`, then reads the 16-byte tag from `in` and verifies
 // it (throws AuthError on failure).

@@ -19,8 +19,8 @@ namespace shinkuro {
 
 namespace {
 
-constexpr char INDEX_MAGIC[8] = {'S', 'K', 'I', 'D', 'X', '0', '0', '2'};
-constexpr uint32_t INDEX_VERSION = 2;
+constexpr char INDEX_MAGIC[8] = {'S', 'K', 'I', 'D', 'X', '0', '0', '3'};
+constexpr uint32_t INDEX_VERSION = 3;
 constexpr size_t PAGE_SIZE = 4096;      // plaintext page payload
 constexpr size_t NONCE_SIZE = 12;
 constexpr size_t TAG_SIZE = 16;
@@ -68,9 +68,6 @@ void file_seek(FILE* f, uint64_t off) {
     throw VaultError("IO_ERROR", "索引文件定位失败");
 }
 
-void write_bytes(FILE* f, const void* data, size_t n) {
-  if (n > 0 && std::fwrite(data, 1, n, f) != n) throw VaultError("IO_ERROR", "索引写入失败");
-}
 void read_bytes(FILE* f, void* data, size_t n) {
   if (n > 0 && std::fread(data, 1, n, f) != n) throw VaultError("IO_ERROR", "索引读取失败");
 }
@@ -111,9 +108,9 @@ void atomic_replace(const std::filesystem::path& from, const std::filesystem::pa
   throw VaultError("IO_ERROR", "替换索引文件失败: " + win32_last_error());
 #else
   std::error_code ec;
-  std::filesystem::remove(to, ec);
   std::filesystem::rename(from, to, ec);
   if (ec) throw VaultError("IO_ERROR", "替换索引文件失败: " + ec.message());
+  sync_parent(to);
 #endif
 }
 
@@ -156,6 +153,7 @@ Bytes encode_file_value(const FileEntry& e) {
   return v;  // 8+8+8+16+8 = 48
 }
 FileEntry decode_file_entry(const Bytes& key, const Bytes& value) {
+  if (value.size() != 48) throw VaultError("CORRUPT", "文件记录长度无效");
   FileEntry e;
   e.name.assign(key.begin(), key.end());
   const uint8_t* d = value.data();
@@ -170,12 +168,13 @@ FileEntry decode_file_entry(const Bytes& key, const Bytes& value) {
 }
 
 // Free-tree key is the hole offset encoded big-endian so bytewise order == numeric order.
-Bytes encode_free_key(uint64_t offset) {
+Bytes encode_id(uint64_t offset) {
   Bytes k(8);
   for (int i = 0; i < 8; i++) k[i] = static_cast<uint8_t>((offset >> (8 * (7 - i))) & 0xFF);
   return k;
 }
-uint64_t decode_free_key(const Bytes& k) {
+uint64_t decode_id(const Bytes& k) {
+  if (k.size() != 8) throw VaultError("CORRUPT", "索引 ID 长度无效");
   uint64_t v = 0;
   for (int i = 0; i < 8; i++) v = (v << 8) | k[i];
   return v;
@@ -186,17 +185,41 @@ Bytes encode_free_value(uint64_t size) {
   return v;
 }
 
+Bytes entry_key(NodeID parent, const std::string& name) {
+  Bytes k = encode_id(parent);
+  k.insert(k.end(), name.begin(), name.end());
+  return k;
+}
+
+Bytes encode_node(const FileEntry& e) {
+  Bytes v = encode_file_value(e);
+  put_u64(v, e.parent);
+  v.push_back(static_cast<uint8_t>(e.type));
+  v.insert(v.end(), e.name.begin(), e.name.end());
+  return v;
+}
+
+FileEntry decode_node(const Bytes& k, const Bytes& v) {
+  if (v.size() <= 57 || v[56] > 1) throw VaultError("CORRUPT", "节点记录无效");
+  FileEntry e = decode_file_entry(Bytes(v.begin() + 57, v.end()), Bytes(v.begin(), v.begin() + 48));
+  e.id = decode_id(k);
+  size_t off = 48;
+  e.parent = get_u64(v.data(), off);
+  e.type = static_cast<NodeType>(v[56]);
+  return e;
+}
+
 // ---- superblock serialization ----
 Bytes encode_superblock(const Index::Superblock& sb) {
   Bytes b;
   put_u64(b, sb.seq);
-  put_u64(b, sb.root_files);
+  put_u64(b, sb.root_nodes);
   put_u64(b, sb.root_free);
   put_u64(b, sb.next_page);
-  put_u64(b, sb.file_count);
-  put_u64(b, sb.free_count);
+  put_u64(b, sb.node_count);
+  put_u64(b, sb.root_entries);
   put_u64(b, sb.generation);
-  put_u64(b, sb.reserved);
+  put_u64(b, sb.next_node);
   return b;  // 64 bytes
 }
 Index::Superblock decode_superblock(const Bytes& b) {
@@ -204,13 +227,13 @@ Index::Superblock decode_superblock(const Bytes& b) {
   const uint8_t* d = b.data();
   size_t off = 0;
   sb.seq = get_u64(d, off);
-  sb.root_files = get_u64(d, off);
+  sb.root_nodes = get_u64(d, off);
   sb.root_free = get_u64(d, off);
   sb.next_page = get_u64(d, off);
-  sb.file_count = get_u64(d, off);
-  sb.free_count = get_u64(d, off);
+  sb.node_count = get_u64(d, off);
+  sb.root_entries = get_u64(d, off);
   sb.generation = get_u64(d, off);
-  sb.reserved = get_u64(d, off);
+  sb.next_node = get_u64(d, off);
   return sb;
 }
 
@@ -258,15 +281,19 @@ Index::Page decode_page(const Bytes& b) {
   size_t off = 0;
   if (b.size() < 5) throw VaultError("CORRUPT", "索引页损坏");
   uint8_t t = d[off++];
+  if (t > 1) throw VaultError("CORRUPT", "索引页类型无效");
   p.type = (t == 0) ? Index::PageType::LEAF : Index::PageType::INTERNAL;
   uint32_t count = get_u32(d, off);
+  if (count > PAGE_SIZE / 8) throw VaultError("CORRUPT", "索引页计数无效");
   if (p.type == Index::PageType::LEAF) {
     p.kv.reserve(count);
     for (uint32_t i = 0; i < count; i++) {
+      if (off + 4 > b.size()) throw VaultError("CORRUPT", "索引页损坏");
       uint32_t kl = get_u32(d, off);
       if (off + kl > b.size()) throw VaultError("CORRUPT", "索引页损坏");
       Bytes k(d + off, d + off + kl);
       off += kl;
+      if (off + 4 > b.size()) throw VaultError("CORRUPT", "索引页损坏");
       uint32_t vl = get_u32(d, off);
       if (off + vl > b.size()) throw VaultError("CORRUPT", "索引页损坏");
       Bytes v(d + off, d + off + vl);
@@ -280,6 +307,7 @@ Index::Page decode_page(const Bytes& b) {
     for (uint32_t i = 0; i < count + 1; i++) p.children[i] = get_u64(d, off);
     p.keys.resize(count);
     for (uint32_t i = 0; i < count; i++) {
+      if (off + 4 > b.size()) throw VaultError("CORRUPT", "索引页损坏");
       uint32_t kl = get_u32(d, off);
       if (off + kl > b.size()) throw VaultError("CORRUPT", "索引页损坏");
       p.keys[i] = Bytes(d + off, d + off + kl);
@@ -290,28 +318,12 @@ Index::Page decode_page(const Bytes& b) {
 }
 
 // ---- AAD builders ----
-Bytes page_aad(const Bytes& pair_token, uint64_t page_id) {
-  Bytes aad;
-  aad.insert(aad.end(), INDEX_MAGIC, INDEX_MAGIC + 8);
-  Bytes ver;
-  put_u32(ver, INDEX_VERSION);
-  aad.insert(aad.end(), ver.begin(), ver.end());
+Bytes index_aad(const Bytes& pair_token, uint64_t id, uint32_t version) {
+  Bytes aad(INDEX_MAGIC, INDEX_MAGIC + 8);
+  aad.back() = static_cast<uint8_t>('0' + version);
+  put_u32(aad, version);
   aad.insert(aad.end(), pair_token.begin(), pair_token.end());
-  Bytes pid;
-  put_u64(pid, page_id);
-  aad.insert(aad.end(), pid.begin(), pid.end());
-  return aad;
-}
-Bytes super_aad(const Bytes& pair_token, int slot) {
-  Bytes aad;
-  aad.insert(aad.end(), INDEX_MAGIC, INDEX_MAGIC + 8);
-  Bytes ver;
-  put_u32(ver, INDEX_VERSION);
-  aad.insert(aad.end(), ver.begin(), ver.end());
-  aad.insert(aad.end(), pair_token.begin(), pair_token.end());
-  Bytes sid;
-  put_u64(sid, static_cast<uint64_t>(slot));
-  aad.insert(aad.end(), sid.begin(), sid.end());
+  put_u64(aad, id);
   return aad;
 }
 
@@ -324,6 +336,7 @@ Bytes super_aad(const Bytes& pair_token, int slot) {
 void Index::create(const std::filesystem::path& path, const Bytes& idx_key, const Bytes& pair_token,
                    uint64_t generation) {
   close();
+  version_ = INDEX_VERSION;
   path_ = path;
   idx_key_ = idx_key;
   pair_token_ = pair_token;
@@ -337,13 +350,13 @@ void Index::create(const std::filesystem::path& path, const Bytes& idx_key, cons
 
     Superblock sb;
     sb.seq = 1;
-    sb.root_files = 0;
+    sb.root_nodes = 0;
     sb.root_free = 0;
     sb.next_page = 1;
-    sb.file_count = 0;
-    sb.free_count = 0;
+    sb.node_count = 0;
+    sb.root_entries = 0;
     sb.generation = generation;
-    sb.reserved = 0;
+    sb.next_node = ROOT_ID + 1;
     write_superblock(0, sb);
     write_superblock_zeros(1);
     flush();
@@ -440,11 +453,12 @@ void Index::reopen(uint64_t expected_generation) {
 }
 
 void Index::reset_state() {
-  root_files_ = sb_.root_files;
+  root_nodes_ = sb_.root_nodes;
   root_free_ = sb_.root_free;
   next_page_ = sb_.next_page;
-  file_count_ = sb_.file_count;
-  free_count_ = sb_.free_count;
+  node_count_ = sb_.node_count;
+  root_entries_ = legacy() ? 0 : sb_.root_entries;
+  next_node_ = legacy() ? ROOT_ID + 1 : sb_.next_node;
   generation_ = sb_.generation;
   cache_.clear();
   dirty_.clear();
@@ -469,9 +483,10 @@ uint64_t Index::read_header() {
   file_seek(f_, 0);
   char magic[8];
   read_bytes(f_, magic, 8);
-  if (std::memcmp(magic, INDEX_MAGIC, 8) != 0) throw VaultError("CORRUPT", "索引文件格式错误");
-  uint32_t version = read_u32(f_);
-  if (version != INDEX_VERSION) throw VaultError("CORRUPT", "索引版本不支持");
+  version_ = read_u32(f_);
+  if (!(version_ == 2 && std::memcmp(magic, "SKIDX002", 8) == 0) &&
+      !(version_ == INDEX_VERSION && std::memcmp(magic, INDEX_MAGIC, 8) == 0))
+    throw VaultError("CORRUPT", "索引版本不支持");
   Bytes token(PAIR_TOKEN_SIZE);
   read_bytes(f_, token.data(), token.size());
   if (!constant_time_eq(token, pair_token_))
@@ -489,7 +504,7 @@ uint64_t Index::slot_offset(uint64_t id) const { return DATA_START + (id - 1) * 
 void Index::write_superblock(int slot, const Superblock& sb) {
   Bytes payload = encode_superblock(sb);
   Bytes nonce = random_bytes(NONCE_SIZE);
-  Bytes aad = super_aad(pair_token_, slot);
+  Bytes aad = index_aad(pair_token_, slot, version_);
   auto [cipher, tag] = gcm_encrypt(idx_key_, nonce, aad, payload);
 
   file_seek(f_, HEADER_SIZE + static_cast<uint64_t>(slot) * SUPER_SLOT);
@@ -515,7 +530,7 @@ std::optional<Index::Superblock> Index::read_superblock(int slot) {
   read_bytes(f_, cipher.data(), cipher.size());
   read_bytes(f_, tag.data(), tag.size());
 
-  Bytes aad = super_aad(pair_token_, slot);
+  Bytes aad = index_aad(pair_token_, slot, version_);
   try {
     Bytes plain = gcm_decrypt(idx_key_, nonce, aad, cipher, tag);
     return decode_superblock(plain);
@@ -524,20 +539,14 @@ std::optional<Index::Superblock> Index::read_superblock(int slot) {
   }
 }
 
-void Index::flush() {
-  if (std::fflush(f_) != 0) throw VaultError("IO_ERROR", "刷新索引文件失败");
-#ifdef _WIN32
-  if (_commit(_fileno(f_)) != 0) throw VaultError("IO_ERROR", "同步索引文件失败");
-#else
-  if (::fsync(fileno(f_)) != 0) throw VaultError("IO_ERROR", "同步索引文件失败");
-#endif
-}
+void Index::flush() { fsync_file(f_); }
 
 // ---------------------------------------------------------------------------
 // Page cache / allocator
 // ---------------------------------------------------------------------------
 
 Index::Page Index::get_page(uint64_t id) const {
+  if (!id || id >= next_page_) throw VaultError("CORRUPT", "索引页编号无效");
   auto it = cache_.find(id);
   if (it != cache_.end()) return it->second;
   Page p = read_page_from_disk(id);
@@ -561,7 +570,7 @@ Index::Page Index::read_page_from_disk(uint64_t id) const {
   read_bytes(f_, nonce.data(), nonce.size());
   read_bytes(f_, cipher.data(), cipher.size());
   read_bytes(f_, tag.data(), tag.size());
-  Bytes aad = page_aad(pair_token_, id);
+  Bytes aad = index_aad(pair_token_, id, version_);
   Bytes plain;
   try {
     plain = gcm_decrypt(idx_key_, nonce, aad, cipher, tag);
@@ -574,7 +583,7 @@ Index::Page Index::read_page_from_disk(uint64_t id) const {
 void Index::write_page(uint64_t id, const Page& p) {
   Bytes plain = encode_page(p);
   Bytes nonce = random_bytes(NONCE_SIZE);
-  Bytes aad = page_aad(pair_token_, id);
+  Bytes aad = index_aad(pair_token_, id, version_);
   auto [cipher, tag] = gcm_encrypt(idx_key_, nonce, aad, plain);
   file_seek(f_, slot_offset(id));
   write_bytes(f_, nonce.data(), nonce.size());
@@ -607,10 +616,14 @@ uint64_t Index::insert_rec(uint64_t id, const Bytes& key, const Bytes& value, bo
     p.kv.insert(it, {key, value});
 
     if (page_measure(p) > PAGE_SIZE) {
-      // split at ~half the entries
+      // Account for variable-length names when choosing a split point.
       size_t n = p.kv.size();
-      size_t mid = n / 2;
-      if (mid == 0) mid = 1;
+      size_t mid = 0, bytes = 5;
+      size_t half = page_measure(p) / 2;
+      while (mid + 1 < n && bytes < half) {
+        const auto& kv = p.kv[mid++];
+        bytes += 8 + kv.first.size() + kv.second.size();
+      }
       Page right;
       right.type = PageType::LEAF;
       right.kv.assign(p.kv.begin() + static_cast<std::ptrdiff_t>(mid), p.kv.end());
@@ -638,8 +651,10 @@ uint64_t Index::insert_rec(uint64_t id, const Bytes& key, const Bytes& value, bo
   }
 
   if (page_measure(p) > PAGE_SIZE) {
-    size_t n = p.keys.size();
-    size_t mid = n / 2;
+    size_t mid = 0, bytes = 13;
+    size_t half = page_measure(p) / 2;
+    while (mid + 1 < p.keys.size() && bytes + 12 + p.keys[mid].size() < half)
+      bytes += 12 + p.keys[mid++].size();
     Page right;
     right.type = PageType::INTERNAL;
     right.keys.assign(p.keys.begin() + static_cast<std::ptrdiff_t>(mid + 1), p.keys.end());
@@ -705,7 +720,7 @@ void Index::iterate_rec(uint64_t id,
 
 void Index::count_reachable(uint64_t id, std::unordered_set<uint64_t>& seen) const {
   if (id == 0) return;
-  if (!seen.insert(id).second) return;
+  if (!seen.insert(id).second) throw VaultError("CORRUPT", "索引页被重复引用");
   Page p = get_page(id);
   if (p.type == PageType::INTERNAL) {
     for (uint64_t c : p.children) count_reachable(c, seen);
@@ -733,47 +748,188 @@ void Index::insert_into_tree(uint64_t& root, const Bytes& key, const Bytes& valu
   }
 }
 
-void Index::insert_file(const FileEntry& e) {
-  Bytes key(e.name.begin(), e.name.end());
-  insert_into_tree(root_files_, key, encode_file_value(e));
-  file_count_++;
+void Index::range_rec(uint64_t id, const Bytes& lower, const Bytes& upper,
+                      const std::function<void(const Bytes&, const Bytes&)>& cb) const {
+  if (!id) return;
+  Page p = get_page(id);
+  if (p.type == PageType::LEAF) {
+    auto it = std::lower_bound(p.kv.begin(), p.kv.end(), lower,
+                               [](const auto& kv, const Bytes& key) { return kv.first < key; });
+    for (; it != p.kv.end() && it->first < upper; ++it) cb(it->first, it->second);
+    return;
+  }
+  size_t first = std::upper_bound(p.keys.begin(), p.keys.end(), lower) - p.keys.begin();
+  size_t last = std::lower_bound(p.keys.begin(), p.keys.end(), upper) - p.keys.begin();
+  for (size_t i = first; i <= last; ++i) range_rec(p.children[i], lower, upper, cb);
 }
 
-bool Index::erase_file(const std::string& name) {
-  Bytes key(name.begin(), name.end());
-  EraseOut o = erase_rec(root_files_, key);
-  root_files_ = o.id;
-  if (o.found && file_count_ > 0) file_count_--;
-  return o.found;
-}
-
-std::optional<FileEntry> Index::find_file(const std::string& name) const {
-  Bytes key(name.begin(), name.end());
-  auto v = find_rec(root_files_, key);
+std::optional<FileEntry> Index::find_node(NodeID id) const {
+  Bytes k = encode_id(id);
+  auto v = find_rec(root_nodes_, k);
   if (!v) return std::nullopt;
-  return decode_file_entry(key, *v);
+  return decode_node(k, *v);
 }
 
-void Index::iterate_files(const std::function<void(const FileEntry&)>& cb) const {
-  iterate_rec(root_files_, [&](const Bytes& k, const Bytes& v) { cb(decode_file_entry(k, v)); });
+std::optional<FileEntry> Index::lookup(NodeID parent, const std::string& name) const {
+  auto v = find_rec(root_entries_, entry_key(parent, name));
+  if (!v) return std::nullopt;
+  auto e = find_node(decode_id(*v));
+  if (!e || e->parent != parent || e->name != name)
+    throw VaultError("CORRUPT", "目录项与节点不一致");
+  return e;
+}
+
+void Index::iterate_children(NodeID parent, const std::function<void(const FileEntry&)>& cb) const {
+  if (parent >= next_node_) return;
+  range_rec(root_entries_, encode_id(parent), encode_id(parent + 1),
+            [&](const Bytes& k, const Bytes& v) {
+    auto e = find_node(decode_id(v));
+    if (!e || e->parent != parent || entry_key(parent, e->name) != k)
+      throw VaultError("CORRUPT", "目录项与节点不一致");
+    cb(*e);
+  });
+}
+
+void Index::iterate_nodes(const std::function<void(const FileEntry&)>& cb) const {
+  iterate_rec(root_nodes_, [&](const Bytes& k, const Bytes& v) {
+    cb(legacy() ? decode_file_entry(k, v) : decode_node(k, v));
+  });
+}
+
+void Index::insert_node(FileEntry& e) {
+  if (legacy() || e.name.empty() || e.name.size() > 1024 || e.name == "." || e.name == ".." ||
+      e.name.find('/') != std::string::npos || e.name.find(char(0)) != std::string::npos)
+    throw VaultError("INVALID", "节点名称无效");
+  if (e.parent != ROOT_ID) {
+    auto parent = find_node(e.parent);
+    if (!parent || parent->type != NodeType::Directory)
+      throw VaultError("INVALID", "父目录不存在");
+  }
+  if (e.type == NodeType::Directory) {
+    e.size = e.offset = 0;
+    e.file_id.assign(FILE_ID_SIZE, 0);
+  }
+  if (e.file_id.size() != FILE_ID_SIZE) throw VaultError("INVALID", "文件标识无效");
+  Bytes key = entry_key(e.parent, e.name);
+  if (find_rec(root_entries_, key)) throw VaultError("EXISTS", "同名节点已存在");
+  if (!e.id) e.id = next_node_;
+  if (e.id <= ROOT_ID || e.id == UINT64_MAX || find_node(e.id))
+    throw VaultError("INVALID", "节点编号无效");
+  auto nodes = root_nodes_, entries = root_entries_;
+  insert_into_tree(nodes, encode_id(e.id), encode_node(e));
+  insert_into_tree(entries, key, encode_id(e.id));
+  root_nodes_ = nodes;
+  root_entries_ = entries;
+  next_node_ = std::max(next_node_, e.id + 1);
+  ++node_count_;
+}
+
+bool Index::erase_node(NodeID id) {
+  if (legacy() || id <= ROOT_ID) throw VaultError("INVALID", "不能删除根目录");
+  auto e = find_node(id);
+  if (!e) return false;
+  if (e->type == NodeType::Directory)
+    iterate_children(id, [](const FileEntry&) { throw VaultError("INVALID", "目录非空"); });
+  auto entries = erase_rec(root_entries_, entry_key(e->parent, e->name));
+  auto nodes = erase_rec(root_nodes_, encode_id(id));
+  if (!entries.found || !nodes.found) throw VaultError("CORRUPT", "节点索引不一致");
+  root_entries_ = entries.id;
+  root_nodes_ = nodes.id;
+  --node_count_;
+  return true;
+}
+
+void Index::validate() const {
+  live_page_count();
+  uint64_t count = 0, entries = 0;
+  if (!legacy()) {
+    if (next_node_ <= ROOT_ID) throw VaultError("CORRUPT", "节点计数无效");
+    iterate_rec(root_entries_, [&](const Bytes&, const Bytes&) { ++entries; });
+    if (entries != node_count_) throw VaultError("CORRUPT", "目录项计数不一致");
+  }
+  std::unordered_map<NodeID, NodeID> parents;
+  iterate_nodes([&](const FileEntry& e) {
+    ++count;
+    if (legacy()) return;
+    if (e.type == NodeType::Directory) {
+      if (e.size || e.offset) throw VaultError("CORRUPT", "目录不能引用数据块");
+      parents.emplace(e.id, e.parent);
+    }
+    auto node = lookup(e.parent, e.name);
+    if (!node || node->id != e.id || e.id <= ROOT_ID || e.id >= next_node_)
+      throw VaultError("CORRUPT", "节点索引不一致");
+    if (e.parent != ROOT_ID) {
+      auto parent = find_node(e.parent);
+      if (!parent || parent->type != NodeType::Directory)
+        throw VaultError("CORRUPT", "父目录无效");
+    }
+  });
+  // Collapse verified chains to root, visiting each parent edge once.
+  for (const auto& item : parents) {
+    NodeID id = item.first;
+    std::vector<NodeID> chain;
+    while (id != ROOT_ID) {
+      if (!id) throw VaultError("CORRUPT", "目录层级循环");
+      chain.push_back(id);
+      id = std::exchange(parents.at(id), 0);
+    }
+    for (auto visited : chain) parents.at(visited) = ROOT_ID;
+  }
+  if (count != node_count_) throw VaultError("CORRUPT", "节点计数不一致");
+  iterate_free([](const FreeRange&) {});
+}
+
+// Rebuild from sorted leaves, emitting each reachable page exactly once.
+uint64_t Index::bulk_load(std::vector<std::pair<Bytes, Bytes>> records) {
+  if (records.empty()) return 0;
+  std::sort(records.begin(), records.end());
+  using Level = std::vector<std::pair<Bytes, uint64_t>>;
+  Level level;
+  Page leaf;
+  for (auto& kv : records) {
+    if (!leaf.kv.empty() && leaf.kv.back().first == kv.first)
+      throw VaultError("CORRUPT", "索引键重复");
+    size_t bytes = 8 + kv.first.size() + kv.second.size();
+    if (bytes + 5 > PAGE_SIZE) throw VaultError("INVALID", "索引项过长");
+    if (page_measure(leaf) + bytes > PAGE_SIZE) {
+      level.emplace_back(leaf.kv.front().first, new_page(leaf));
+      leaf.kv.clear();
+    }
+    leaf.kv.push_back(std::move(kv));
+  }
+  level.emplace_back(leaf.kv.front().first, new_page(leaf));
+  while (level.size() > 1) {
+    Level parents;
+    for (size_t i = 0; i < level.size();) {
+      const auto& first = level[i++];
+      Page branch;
+      branch.type = PageType::INTERNAL;
+      branch.children.push_back(first.second);
+      while (i < level.size() && page_measure(branch) + 12 + level[i].first.size() <= PAGE_SIZE) {
+        branch.keys.push_back(level[i].first);
+        branch.children.push_back(level[i++].second);
+      }
+      parents.emplace_back(first.first, new_page(branch));
+    }
+    level = std::move(parents);
+  }
+  return level.front().second;
 }
 
 void Index::set_free(const std::vector<FreeRange>& ranges) {
-  root_free_ = 0;
-  free_count_ = 0;
-  for (const auto& r : ranges) {
-    if (r.size == 0) continue;
-    insert_into_tree(root_free_, encode_free_key(r.offset), encode_free_value(r.size));
-    free_count_++;
-  }
+  std::vector<std::pair<Bytes, Bytes>> records;
+  for (const auto& r : ranges)
+    if (r.size) records.emplace_back(encode_id(r.offset), encode_free_value(r.size));
+  root_free_ = bulk_load(std::move(records));
 }
 
 void Index::iterate_free(const std::function<void(const FreeRange&)>& cb) const {
   iterate_rec(root_free_, [&](const Bytes& k, const Bytes& v) {
+    if (v.size() != 8) throw VaultError("CORRUPT", "空洞记录长度无效");
     const uint8_t* d = v.data();
     size_t off = 0;
     FreeRange r;
-    r.offset = decode_free_key(k);
+    r.offset = decode_id(k);
     r.size = get_u64(d, off);
     cb(r);
   });
@@ -781,7 +937,8 @@ void Index::iterate_free(const std::function<void(const FreeRange&)>& cb) const 
 
 uint64_t Index::live_page_count() const {
   std::unordered_set<uint64_t> seen;
-  count_reachable(root_files_, seen);
+  count_reachable(root_nodes_, seen);
+  count_reachable(root_entries_, seen);
   count_reachable(root_free_, seen);
   return seen.size();
 }
@@ -793,20 +950,22 @@ uint64_t Index::live_page_count() const {
 void Index::commit() {
   if (!open_) throw VaultError("NOT_OPEN", "索引未打开");
 
+  if (legacy()) throw VaultError("INVALID", "旧索引只读");
   Superblock nsb;
   nsb.seq = sb_.seq + 1;
-  nsb.root_files = root_files_;
+  nsb.root_nodes = root_nodes_;
   nsb.root_free = root_free_;
   nsb.next_page = next_page_;
-  nsb.file_count = file_count_;
-  nsb.free_count = free_count_;
+  nsb.node_count = node_count_;
+  nsb.root_entries = root_entries_;
   nsb.generation = generation_;
-  nsb.reserved = 0;
+  nsb.next_node = next_node_;
 
   int slot = 1 - active_slot_;
 
   // 1) write all freshly allocated pages to their (never-before-used) slots
-  for (uint64_t id : dirty_) write_page(id, cache_[id]);
+  for (uint64_t id : dirty_) write_page(id, cache_.at(id));
+  flush();  // Children must be durable before publishing any root.
   // 2) flip the inactive superblock slot (the commit point)
   write_superblock(slot, nsb);
   // 3) make it durable
@@ -817,9 +976,44 @@ void Index::commit() {
   dirty_.clear();
 }
 
+void Index::build(const std::vector<FileEntry>& nodes, const std::vector<FreeRange>& frees,
+                  NodeID next_node) {
+  // A rebuild need not encounter parents before children. Validate after loading.
+  if (!open_ || legacy() || next_page_ != 1) throw VaultError("INVALID", "需要空索引");
+  next_node_ = next_node;
+  std::vector<std::pair<Bytes, Bytes>> by_id, by_name;
+  for (const auto& e : nodes) {
+    if (e.file_id.size() != FILE_ID_SIZE || e.id <= ROOT_ID || e.id >= next_node)
+      throw VaultError("CORRUPT", "节点编号或文件标识无效");
+    by_id.emplace_back(encode_id(e.id), encode_node(e));
+    by_name.emplace_back(entry_key(e.parent, e.name), encode_id(e.id));
+  }
+  root_nodes_ = bulk_load(std::move(by_id));
+  root_entries_ = bulk_load(std::move(by_name));
+  node_count_ = nodes.size();
+  set_free(frees);
+  commit();
+  reopen(generation_);
+  validate();
+  if (node_count_ != nodes.size() || next_node_ != next_node || live_page_count() + 1 != next_page_)
+    throw VaultError("CORRUPT", "重建后索引计数不一致");
+  for (const auto& e : nodes) {
+    auto copy = find_node(e.id);
+    if (!copy || encode_node(*copy) != encode_node(e))
+      throw VaultError("CORRUPT", "重建后节点不一致");
+  }
+  size_t i = 0;
+  iterate_free([&](const FreeRange& r) {
+    if (i >= frees.size() || r.offset != frees[i].offset || r.size != frees[i].size)
+      throw VaultError("CORRUPT", "重建后空洞不一致");
+    ++i;
+  });
+  if (i != frees.size()) throw VaultError("CORRUPT", "重建后空洞计数不一致");
+}
+
 void Index::reindex(const std::vector<FileEntry>& files, const std::vector<FreeRange>& frees,
                     uint64_t generation) {
-  if (!open_) throw VaultError("NOT_OPEN", "索引未打开");
+  if (!open_ || legacy()) throw VaultError("INVALID", "需要已打开的 V3 索引");
   std::filesystem::path tmp = path_;
   tmp += ".tmp";
 
@@ -829,9 +1023,7 @@ void Index::reindex(const std::vector<FileEntry>& files, const std::vector<FreeR
   Index fresh;
   fresh.create(tmp, key, token, generation);
   try {
-    for (const auto& e : files) fresh.insert_file(e);
-    fresh.set_free(frees);
-    fresh.commit();
+    fresh.build(files, frees, next_node_);
   } catch (...) {
     fresh.close();
     std::error_code ec;

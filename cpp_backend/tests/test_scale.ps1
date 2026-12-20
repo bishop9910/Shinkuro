@@ -48,7 +48,7 @@ $output | Out-File (Join-Path $area 'resp.txt') -Encoding UTF8
 
 # Parse the two list responses (before delete-half list, after delete-half list, after reopen list)
 $all = $output | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.ok -and $_.result }
-$lists = $all | Where-Object { $_.result.count -ne $null }
+$lists = $all | Where-Object { $_.result.PSObject.Properties['files'] }
 Write-Output ('list responses found: ' + $lists.Count)
 foreach ($l in $lists) { Write-Output ('  count=' + $l.result.count + ' free=' + $l.result.free_bytes + ' physical=' + $l.result.physical_size) }
 
